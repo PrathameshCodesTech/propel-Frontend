@@ -1,9 +1,11 @@
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { ProgressBar } from '@/components/dashboard/ProgressBar';
+import { DelayPenaltyCard } from '@/components/dashboard/DelayPenaltyCard';
+import { AIDelayPrediction } from '@/components/dashboard/AIDelayPrediction';
 import { projects, constructionMilestones } from '@/data/mockData';
 import { useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { HardHat, Calendar, AlertTriangle, CheckCircle2, Clock, User } from 'lucide-react';
 import {
   BarChart,
@@ -124,9 +126,8 @@ export default function ConstructionTracker() {
           </div>
         </div>
 
-        {/* Progress Chart & Gantt */}
+        {/* Progress Chart & Contractor */}
         <div className="grid grid-cols-2 gap-6">
-          {/* Daily Progress */}
           <div className="dashboard-section">
             <h3 className="section-title">
               <HardHat className="w-5 h-5 text-primary" />
@@ -137,20 +138,13 @@ export default function ConstructionTracker() {
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="day" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'hsl(var(--card))',
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: '8px',
-                  }}
-                />
+                <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '8px' }} />
                 <Line type="monotone" dataKey="planned" stroke="hsl(var(--muted-foreground))" strokeWidth={2} strokeDasharray="5 5" name="Planned" dot={false} />
                 <Line type="monotone" dataKey="actual" stroke="hsl(var(--chart-2))" strokeWidth={2} name="Actual" dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
 
-          {/* Contractor Performance */}
           <div className="dashboard-section">
             <h3 className="section-title">
               <User className="w-5 h-5 text-primary" />
@@ -161,20 +155,14 @@ export default function ConstructionTracker() {
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis type="number" domain={[0, 5]} tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis dataKey="name" type="category" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} width={100} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'hsl(var(--card))',
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: '8px',
-                  }}
-                />
+                <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '8px' }} />
                 <Bar dataKey="score" fill="hsl(var(--chart-2))" radius={[0, 4, 4, 0]} name="Score" />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Milestone Gantt Chart (Simplified) */}
+        {/* Milestone Timeline */}
         <div className="dashboard-section">
           <h3 className="section-title">
             <Calendar className="w-5 h-5 text-primary" />
@@ -215,6 +203,12 @@ export default function ConstructionTracker() {
           </div>
         </div>
 
+        {/* Delay Penalty & Escalation */}
+        <DelayPenaltyCard />
+
+        {/* AI Delay Prediction */}
+        <AIDelayPrediction />
+
         {/* Delay Analysis */}
         <div className="dashboard-section">
           <h3 className="section-title">
@@ -236,7 +230,7 @@ export default function ConstructionTracker() {
               </thead>
               <tbody>
                 {delayedMilestones.map((milestone) => {
-                  const project = projects.find(p => p.id === milestone.projectId);
+                  const proj = projects.find(p => p.id === milestone.projectId);
                   const plannedDate = new Date(milestone.plannedEnd);
                   const actualDate = milestone.actualEnd ? new Date(milestone.actualEnd) : new Date();
                   const delayDays = Math.floor((actualDate.getTime() - plannedDate.getTime()) / (1000 * 60 * 60 * 24));
@@ -244,13 +238,11 @@ export default function ConstructionTracker() {
                   return (
                     <tr key={milestone.id}>
                       <td className="font-medium">{milestone.name}</td>
-                      <td>{project?.name}</td>
+                      <td>{proj?.name}</td>
                       <td className="text-muted-foreground">{milestone.plannedEnd}</td>
                       <td className="text-kpi-negative">{milestone.actualEnd || 'Ongoing'}</td>
                       <td>
-                        <span className="metric-delta metric-delta-negative">
-                          +{Math.max(0, delayDays)} days
-                        </span>
+                        <span className="metric-delta metric-delta-negative">+{Math.max(0, delayDays)} days</span>
                       </td>
                       <td>{milestone.contractor}</td>
                       <td className="text-muted-foreground">Material delay / Resource constraints</td>
