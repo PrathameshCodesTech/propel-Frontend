@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, GitCompare, HardHat, Users, TrendingUp, Package, Wallet, Megaphone, Heart, UserCog, Scale, PresentationIcon, ChevronLeft, ChevronRight, Building2 } from 'lucide-react';
+import { LayoutDashboard, GitCompare, HardHat, Users, TrendingUp, Package, Wallet, Megaphone, Heart, UserCog, Scale, PresentationIcon, ChevronLeft, ChevronRight, Building2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 const navItems = [{
@@ -51,6 +51,10 @@ const navItems = [{
   icon: PresentationIcon,
   label: 'Board & Investor',
   path: '/investor'
+}, {
+  icon: Upload,
+  label: 'Admin - Upload Excel',
+  path: '/admin/upload'
 }];
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);

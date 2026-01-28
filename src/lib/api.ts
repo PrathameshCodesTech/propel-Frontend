@@ -16,7 +16,137 @@ import type {
 
 // API Configuration
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const DEFAULT_ORG_CODE = import.meta.env.VITE_DEFAULT_ORG_CODE || 'PROPEL';
+
+/** Current org for multi-tenant; set from login or /api/me - no default */
+let currentOrgCode = '';
+
+/** Token-based auth (DRF TokenAuthentication) */
+let authToken: string | null = typeof window !== 'undefined'
+  ? window.localStorage.getItem('authToken')
+  : null;
+
+function withAuthHeaders(init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers || {});
+  if (authToken) {
+    headers.set('Authorization', `Token ${authToken}`);
+  }
+  return { ...init, headers };
+}
+
+export function getCurrentOrgCode(): string {
+  return currentOrgCode;
+}
+
+export function setCurrentOrgCode(code: string): void {
+  currentOrgCode = code || '';
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem('authToken', token);
+  } else {
+    window.localStorage.removeItem('authToken');
+  }
+}
+
+/** Call once on app load if a token already exists; sets org from /api/me */
+export async function initOrgFromMe(): Promise<{ org_code: string | null; is_staff: boolean }> {
+  if (!authToken) {
+    return { org_code: null, is_staff: false };
+  }
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/me/`, withAuthHeaders());
+    if (res.ok) {
+      const data = await res.json();
+      if (data.org_code) {
+        currentOrgCode = data.org_code;
+        return { org_code: data.org_code, is_staff: !!data.is_staff };
+      }
+      return { org_code: null, is_staff: !!data.is_staff };
+    }
+  } catch {
+    // ignore
+  }
+  return { org_code: null, is_staff: false };
+}
+
+export interface MeResponse {
+  username: string | null;
+  org_code: string | null;
+  is_staff: boolean;
+}
+
+export async function fetchMe(): Promise<MeResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/me/`, withAuthHeaders());
+  if (!res.ok) throw new Error('Not authenticated');
+  return res.json();
+}
+
+export interface LoginResponse {
+  token: string;
+  username: string;
+  org_code: string | null;
+  is_staff: boolean;
+  role: string | null;
+}
+
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/login/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Login failed');
+  }
+  if (!data.token) {
+    throw new Error('No token returned from login');
+  }
+  setAuthToken(data.token);
+  if (data.org_code) {
+    setCurrentOrgCode(data.org_code);
+  }
+  return data;
+}
+
+export async function logout(): Promise<void> {
+  try {
+    if (!authToken) {
+      setAuthToken(null);
+      return;
+    }
+    await fetch(`${API_BASE_URL}/api/auth/logout/`, withAuthHeaders({ method: 'POST' }));
+  } finally {
+    setAuthToken(null);
+  }
+}
+
+export interface ExcelUploadResponse {
+  message: string;
+  created: Record<string, number>;
+  errors: string[];
+}
+
+export async function uploadExcel(file: File, orgCode: string): Promise<ExcelUploadResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  if (orgCode) form.append('org_code', orgCode);
+  const res = await fetch(`${API_BASE_URL}/api/admin/upload-excel/`, {
+    method: 'POST',
+    ...withAuthHeaders(),
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Upload failed: ${res.status}`);
+  return data;
+}
 
 /**
  * API Client for fetching executive overview data
@@ -29,20 +159,23 @@ class ApiClient {
   }
 
   /**
-   * Build query string with org_code parameter
+   * Build query string with org_code parameter (uses current org from login/me)
    */
   private buildQueryString(params: Record<string, string | number | undefined> = {}): string {
-    const queryParams = new URLSearchParams({
-      org_code: DEFAULT_ORG_CODE,
-    });
-    
+    const queryParams = new URLSearchParams();
+
+    // Only include org_code if it's set (user is logged in)
+    if (currentOrgCode) {
+      queryParams.set('org_code', currentOrgCode);
+    }
+
     // Only add non-undefined params
     Object.entries(params).forEach(([key, value]) => {
       if (value !== undefined && value !== null && value !== '') {
         queryParams.append(key, String(value));
       }
     });
-    
+
     return queryParams.toString();
   }
 
@@ -51,7 +184,10 @@ class ApiClient {
    */
   async fetchExecutiveOverview(months: number = 12): Promise<ExecutiveOverviewResponse> {
     const queryString = this.buildQueryString({ months });
-    const response = await fetch(`${this.baseUrl}/api/analytics/executive-overview/?${queryString}`);
+    const response = await fetch(
+      `${this.baseUrl}/api/analytics/executive-overview/?${queryString}`,
+      withAuthHeaders()
+    );
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({ detail: 'Unknown error' }));
@@ -67,7 +203,8 @@ class ApiClient {
   async fetchProjectDetails(projectId: number): Promise<ProjectDetailResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/executive-overview/projects/${projectId}/?${queryString}`
+      `${this.baseUrl}/api/analytics/executive-overview/projects/${projectId}/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -84,7 +221,8 @@ class ApiClient {
   async fetchProjectComparison(): Promise<ProjectComparisonResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/project-comparison/?${queryString}`
+      `${this.baseUrl}/api/analytics/project-comparison/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -107,7 +245,8 @@ class ApiClient {
   }): Promise<CRMCustomersResponse> {
     const queryString = this.buildQueryString(params || {});
     const response = await fetch(
-      `${this.baseUrl}/api/crm/customers/?${queryString}`
+      `${this.baseUrl}/api/crm/customers/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -137,7 +276,8 @@ class ApiClient {
   async fetchSalesPerformance(): Promise<SalesPerformanceResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/sales-performance/?${queryString}`
+      `${this.baseUrl}/api/analytics/sales-performance/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -167,7 +307,8 @@ class ApiClient {
   async fetchInvestorDashboard(): Promise<InvestorDashboardResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/investor-dashboard/?${queryString}`
+      `${this.baseUrl}/api/analytics/investor-dashboard/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -196,7 +337,8 @@ class ApiClient {
   async fetchMarketingROI(): Promise<MarketingROIResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/marketing-roi/?${queryString}`
+      `${this.baseUrl}/api/analytics/marketing-roi/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -227,7 +369,8 @@ class ApiClient {
   }): Promise<InventoryResponse> {
     const queryString = this.buildQueryString(params || {});
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/inventory/?${queryString}`
+      `${this.baseUrl}/api/analytics/inventory/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -259,7 +402,8 @@ class ApiClient {
   }): Promise<ConstructionTrackerResponse> {
     const queryString = this.buildQueryString(params || {});
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/construction/?${queryString}`
+      `${this.baseUrl}/api/analytics/construction/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -289,7 +433,8 @@ class ApiClient {
   async fetchFinance(): Promise<FinanceCashflowResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/finance/?${queryString}`
+      `${this.baseUrl}/api/analytics/finance/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -319,7 +464,8 @@ class ApiClient {
   async fetchCustomerExperience(): Promise<CustomerExperienceResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/customer-experience/?${queryString}`
+      `${this.baseUrl}/api/analytics/customer-experience/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -349,7 +495,8 @@ class ApiClient {
   async fetchPeoplePerformance(): Promise<PeoplePerformanceResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/people-performance/?${queryString}`
+      `${this.baseUrl}/api/analytics/people-performance/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
@@ -379,7 +526,8 @@ class ApiClient {
   async fetchLegalCompliance(): Promise<LegalComplianceResponse> {
     const queryString = this.buildQueryString();
     const response = await fetch(
-      `${this.baseUrl}/api/analytics/legal-compliance/?${queryString}`
+      `${this.baseUrl}/api/analytics/legal-compliance/?${queryString}`,
+      withAuthHeaders()
     );
 
     if (!response.ok) {
