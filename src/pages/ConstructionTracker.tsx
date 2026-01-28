@@ -3,10 +3,10 @@ import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { ProgressBar } from '@/components/dashboard/ProgressBar';
 import { DelayPenaltyCard } from '@/components/dashboard/DelayPenaltyCard';
 import { AIDelayPrediction } from '@/components/dashboard/AIDelayPrediction';
-import { projects, constructionMilestones } from '@/data/mockData';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { HardHat, Calendar, AlertTriangle, CheckCircle2, Clock, User } from 'lucide-react';
+import { HardHat, Calendar, AlertTriangle, CheckCircle2, Clock, User, Loader2 } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -18,35 +18,64 @@ import {
   LineChart,
   Line,
 } from 'recharts';
+import { fetchConstruction } from '@/lib/api';
+import type { ConstructionTrackerResponse } from '@/types/api';
+import { formatCurrency } from '@/data/mockData';
 
 export default function ConstructionTracker() {
-  const [selectedProject, setSelectedProject] = useState('PRJ001');
+  const [selectedProject, setSelectedProject] = useState<string>('');
 
-  const projectMilestones = constructionMilestones.filter(m => m.projectId === selectedProject);
-  const project = projects.find(p => p.id === selectedProject);
+  // Fetch construction data
+  const { data, isLoading, error } = useQuery<ConstructionTrackerResponse>({
+    queryKey: ['construction', selectedProject],
+    queryFn: () => fetchConstruction(selectedProject ? { project_id: selectedProject } : undefined),
+  });
 
-  // Daily progress simulation
-  const dailyProgress = Array.from({ length: 30 }, (_, i) => ({
-    day: i + 1,
-    planned: Math.min(project?.plannedProgress || 0, (project?.plannedProgress || 0) * ((i + 1) / 30)),
-    actual: Math.min(project?.constructionProgress || 0, (project?.constructionProgress || 0) * ((i + 1) / 30) * (0.9 + Math.random() * 0.2)),
-  }));
+  // Set initial project when data loads
+  useEffect(() => {
+    if (data?.projects_list?.length && !selectedProject) {
+      setSelectedProject(data.projects_list[0].id.toString());
+    }
+  }, [data, selectedProject]);
 
-  // Contractor performance
-  const contractors = [...new Set(constructionMilestones.map(m => m.contractor))].filter(c => c !== 'TBD');
-  const contractorPerformance = contractors.map(contractor => {
-    const milestones = constructionMilestones.filter(m => m.contractor === contractor);
-    const avgScore = milestones.reduce((sum, m) => sum + m.contractorScore, 0) / milestones.length;
-    return {
-      name: contractor.split(' ')[0],
-      fullName: contractor,
-      score: avgScore.toFixed(1),
-      milestones: milestones.length,
-    };
-  }).slice(0, 8);
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="Construction & Site Tracker">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading construction data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Delay analysis
-  const delayedMilestones = constructionMilestones.filter(m => m.status === 'delayed' || (m.status === 'completed' && new Date(m.actualEnd!) > new Date(m.plannedEnd)));
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Construction & Site Tracker">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load construction data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Unknown error'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  const {
+    projects_list,
+    project_summary,
+    daily_progress,
+    contractor_performance,
+    milestones,
+    delay_penalties,
+    delay_penalty_summary,
+    ai_predictions,
+    ai_prediction_summary,
+    delay_analysis,
+  } = data!;
 
   return (
     <DashboardLayout currentPage="Construction & Site Tracker">
@@ -54,77 +83,79 @@ export default function ConstructionTracker() {
         {/* Project Tabs */}
         <Tabs value={selectedProject} onValueChange={setSelectedProject}>
           <TabsList className="bg-muted p-1">
-            {projects.map((p) => (
+            {projects_list.map((p) => (
               <TabsTrigger
                 key={p.id}
-                value={p.id}
+                value={p.id.toString()}
                 className="data-[state=active]:bg-card data-[state=active]:shadow-sm"
               >
-                {p.name.split(' ')[0]}
+                {p.short_name}
               </TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
 
         {/* Project Summary */}
-        <div className="grid grid-cols-4 gap-4">
-          <div className="dashboard-section">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
-                <HardHat className="w-6 h-6 text-primary" />
+        {project_summary && (
+          <div className="grid grid-cols-4 gap-4">
+            <div className="dashboard-section">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
+                  <HardHat className="w-6 h-6 text-primary" />
+                </div>
+                <div>
+                  <p className="text-3xl font-bold">{project_summary.actual_progress}%</p>
+                  <p className="text-sm text-muted-foreground">Actual Progress</p>
+                </div>
               </div>
-              <div>
-                <p className="text-3xl font-bold">{project?.constructionProgress}%</p>
-                <p className="text-sm text-muted-foreground">Actual Progress</p>
+            </div>
+            <div className="dashboard-section">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg bg-kpi-warning/10 flex items-center justify-center">
+                  <Calendar className="w-6 h-6 text-kpi-warning" />
+                </div>
+                <div>
+                  <p className="text-3xl font-bold">{project_summary.planned_progress}%</p>
+                  <p className="text-sm text-muted-foreground">Planned Progress</p>
+                </div>
+              </div>
+            </div>
+            <div className="dashboard-section">
+              <div className="flex items-center gap-3">
+                <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${
+                  project_summary.is_behind
+                    ? 'bg-kpi-negative/10'
+                    : 'bg-kpi-positive/10'
+                }`}>
+                  <AlertTriangle className={`w-6 h-6 ${
+                    project_summary.is_behind
+                      ? 'text-kpi-negative'
+                      : 'text-kpi-positive'
+                  }`} />
+                </div>
+                <div>
+                  <p className="text-3xl font-bold">
+                    {Math.abs(project_summary.variance)}%
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {project_summary.is_behind ? 'Behind Schedule' : 'Ahead'}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="dashboard-section">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg bg-chart-4/10 flex items-center justify-center">
+                  <Calendar className="w-6 h-6 text-chart-4" />
+                </div>
+                <div>
+                  <p className="text-lg font-bold">{project_summary.expected_completion}</p>
+                  <p className="text-sm text-muted-foreground">Expected Completion</p>
+                </div>
               </div>
             </div>
           </div>
-          <div className="dashboard-section">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-lg bg-kpi-warning/10 flex items-center justify-center">
-                <Calendar className="w-6 h-6 text-kpi-warning" />
-              </div>
-              <div>
-                <p className="text-3xl font-bold">{project?.plannedProgress}%</p>
-                <p className="text-sm text-muted-foreground">Planned Progress</p>
-              </div>
-            </div>
-          </div>
-          <div className="dashboard-section">
-            <div className="flex items-center gap-3">
-              <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${
-                (project?.plannedProgress || 0) - (project?.constructionProgress || 0) > 5 
-                  ? 'bg-kpi-negative/10' 
-                  : 'bg-kpi-positive/10'
-              }`}>
-                <AlertTriangle className={`w-6 h-6 ${
-                  (project?.plannedProgress || 0) - (project?.constructionProgress || 0) > 5 
-                    ? 'text-kpi-negative' 
-                    : 'text-kpi-positive'
-                }`} />
-              </div>
-              <div>
-                <p className="text-3xl font-bold">
-                  {Math.abs((project?.plannedProgress || 0) - (project?.constructionProgress || 0))}%
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {(project?.plannedProgress || 0) > (project?.constructionProgress || 0) ? 'Behind Schedule' : 'Ahead'}
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="dashboard-section">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-lg bg-chart-4/10 flex items-center justify-center">
-                <Calendar className="w-6 h-6 text-chart-4" />
-              </div>
-              <div>
-                <p className="text-lg font-bold">{project?.expectedCompletion}</p>
-                <p className="text-sm text-muted-foreground">Expected Completion</p>
-              </div>
-            </div>
-          </div>
-        </div>
+        )}
 
         {/* Progress Chart & Contractor */}
         <div className="grid grid-cols-2 gap-6">
@@ -134,7 +165,7 @@ export default function ConstructionTracker() {
               Daily Progress (Last 30 Days)
             </h3>
             <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={dailyProgress}>
+              <LineChart data={daily_progress}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="day" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -151,7 +182,7 @@ export default function ConstructionTracker() {
               Contractor Performance
             </h3>
             <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={contractorPerformance} layout="vertical">
+              <BarChart data={contractor_performance} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis type="number" domain={[0, 5]} tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis dataKey="name" type="category" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} width={100} />
@@ -169,7 +200,7 @@ export default function ConstructionTracker() {
             Milestone Timeline
           </h3>
           <div className="space-y-3">
-            {projectMilestones.map((milestone) => (
+            {milestones.map((milestone) => (
               <div key={milestone.id} className="flex items-center gap-4 p-3 rounded-lg bg-muted/30">
                 <div className="w-8 h-8 rounded-full flex items-center justify-center bg-card">
                   {milestone.status === 'completed' && <CheckCircle2 className="w-5 h-5 text-kpi-positive" />}
@@ -183,9 +214,9 @@ export default function ConstructionTracker() {
                     <StatusBadge status={milestone.status} size="sm" />
                   </div>
                   <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                    <span>Planned: {milestone.plannedStart} → {milestone.plannedEnd}</span>
-                    {milestone.actualStart && (
-                      <span>Actual: {milestone.actualStart} → {milestone.actualEnd || 'In Progress'}</span>
+                    <span>Planned: {milestone.planned_start} → {milestone.planned_end}</span>
+                    {milestone.actual_start && (
+                      <span>Actual: {milestone.actual_start} → {milestone.actual_end || 'In Progress'}</span>
                     )}
                   </div>
                   <div className="mt-2">
@@ -194,20 +225,29 @@ export default function ConstructionTracker() {
                 </div>
                 <div className="text-right">
                   <p className="text-sm font-medium">{milestone.contractor}</p>
-                  {milestone.contractorScore > 0 && (
-                    <p className="text-sm text-muted-foreground">Score: {milestone.contractorScore}/5</p>
+                  {milestone.contractor_score > 0 && (
+                    <p className="text-sm text-muted-foreground">Score: {milestone.contractor_score}/5</p>
                   )}
                 </div>
               </div>
             ))}
+            {milestones.length === 0 && (
+              <p className="text-sm text-muted-foreground text-center py-4">No milestones found for this project</p>
+            )}
           </div>
         </div>
 
         {/* Delay Penalty & Escalation */}
-        <DelayPenaltyCard />
+        <DelayPenaltyCard
+          penalties={delay_penalties}
+          summary={delay_penalty_summary}
+        />
 
         {/* AI Delay Prediction */}
-        <AIDelayPrediction />
+        <AIDelayPrediction
+          predictions={ai_predictions}
+          summary={ai_prediction_summary}
+        />
 
         {/* Delay Analysis */}
         <div className="dashboard-section">
@@ -229,26 +269,26 @@ export default function ConstructionTracker() {
                 </tr>
               </thead>
               <tbody>
-                {delayedMilestones.map((milestone) => {
-                  const proj = projects.find(p => p.id === milestone.projectId);
-                  const plannedDate = new Date(milestone.plannedEnd);
-                  const actualDate = milestone.actualEnd ? new Date(milestone.actualEnd) : new Date();
-                  const delayDays = Math.floor((actualDate.getTime() - plannedDate.getTime()) / (1000 * 60 * 60 * 24));
-                  
-                  return (
-                    <tr key={milestone.id}>
-                      <td className="font-medium">{milestone.name}</td>
-                      <td>{proj?.name}</td>
-                      <td className="text-muted-foreground">{milestone.plannedEnd}</td>
-                      <td className="text-kpi-negative">{milestone.actualEnd || 'Ongoing'}</td>
-                      <td>
-                        <span className="metric-delta metric-delta-negative">+{Math.max(0, delayDays)} days</span>
-                      </td>
-                      <td>{milestone.contractor}</td>
-                      <td className="text-muted-foreground">Material delay / Resource constraints</td>
-                    </tr>
-                  );
-                })}
+                {delay_analysis.map((item) => (
+                  <tr key={item.id}>
+                    <td className="font-medium">{item.milestone_name}</td>
+                    <td>{item.project_name}</td>
+                    <td className="text-muted-foreground">{item.planned_end}</td>
+                    <td className="text-kpi-negative">{item.actual_end}</td>
+                    <td>
+                      <span className="metric-delta metric-delta-negative">+{item.delay_days} days</span>
+                    </td>
+                    <td>{item.contractor}</td>
+                    <td className="text-muted-foreground">{item.reason}</td>
+                  </tr>
+                ))}
+                {delay_analysis.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="text-center text-muted-foreground py-4">
+                      No delayed milestones found
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

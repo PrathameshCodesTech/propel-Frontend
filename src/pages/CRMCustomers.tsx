@@ -1,11 +1,12 @@
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { KPICard } from '@/components/dashboard/KPICard';
-import { customers, projects, getCustomerFunnel, formatCurrency } from '@/data/mockData';
-import { useState } from 'react';
-import { Users, UserPlus, UserCheck, Ban, Key, Filter, Search } from 'lucide-react';
-import { Input } from '@/components/ui/input';
+import { formatCurrency } from '@/data/mockData';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
+import { Users, UserPlus, UserCheck, Ban, Key, Search, RefreshCw } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -21,52 +22,170 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  FunnelChart,
-  Funnel,
-  LabelList,
-  Cell,
 } from 'recharts';
+import { fetchCRMCustomers, fetchProjectComparison } from '@/lib/api';
+import type { CRMCustomersResponse, ProjectComparisonResponse } from '@/types/api';
 
 export default function CRMCustomers() {
   const [searchTerm, setSearchTerm] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<CRMCustomersResponse | null>(null);
+  const [projects, setProjects] = useState<ProjectComparisonResponse | null>(null);
 
-  const funnel = getCustomerFunnel();
+  // Fetch CRM data and projects on mount
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        
+        // Fetch both CRM data and projects in parallel
+        const [crmData, projectsData] = await Promise.all([
+          fetchCRMCustomers({
+            search: searchTerm || undefined,
+            project: projectFilter !== 'all' ? projectFilter : undefined,
+            status: statusFilter !== 'all' ? statusFilter : undefined,
+            limit: 50,
+            offset: 0,
+          }),
+          fetchProjectComparison(),
+        ]);
+        
+        setData(crmData);
+        setProjects(projectsData);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load data');
+        console.error('Error fetching CRM data:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
-  const funnelData = [
-    { name: 'Walk-ins', value: funnel.walkIns + funnel.applied + funnel.booked + funnel.possession, fill: 'hsl(var(--chart-4))' },
-    { name: 'Applied', value: funnel.applied + funnel.booked + funnel.possession, fill: 'hsl(var(--chart-3))' },
-    { name: 'Booked', value: funnel.booked + funnel.possession, fill: 'hsl(var(--chart-2))' },
-    { name: 'Possession', value: funnel.possession, fill: 'hsl(var(--kpi-positive))' },
-  ];
+    loadData();
+  }, []); // Initial load only
 
-  // Customer journey timeline data
-  const journeyData = [
-    { stage: 'Walk-in', avgDays: 0, count: funnel.walkIns },
-    { stage: 'Applied', avgDays: 7, count: funnel.applied },
-    { stage: 'Booked', avgDays: 21, count: funnel.booked },
-    { stage: 'Possession', avgDays: 180, count: funnel.possession },
-  ];
+  // Refetch when filters change
+  useEffect(() => {
+    if (!loading) {
+      const loadFilteredData = async () => {
+        try {
+          setLoading(true);
+          const crmData = await fetchCRMCustomers({
+            search: searchTerm || undefined,
+            project: projectFilter !== 'all' ? projectFilter : undefined,
+            status: statusFilter !== 'all' ? statusFilter : undefined,
+            limit: 50,
+            offset: 0,
+          });
+          setData(crmData);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to load data');
+          console.error('Error fetching filtered CRM data:', err);
+        } finally {
+          setLoading(false);
+        }
+      };
 
-  // Cancellation reasons
-  const cancellationReasons = [
-    { reason: 'Price Concerns', count: 28 },
-    { reason: 'Location Issues', count: 18 },
-    { reason: 'Loan Rejection', count: 15 },
-    { reason: 'Better Offer', count: 12 },
-    { reason: 'Construction Delay', count: 8 },
-  ];
+      // Debounce search
+      const timeoutId = setTimeout(() => {
+        loadFilteredData();
+      }, searchTerm ? 500 : 0);
 
-  // Filter customers
-  const filteredCustomers = customers.filter((c) => {
-    const matchesSearch = c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.unitNumber.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesProject = projectFilter === 'all' || c.projectId === projectFilter;
-    const matchesStatus = statusFilter === 'all' || c.bookingStatus === statusFilter;
-    return matchesSearch && matchesProject && matchesStatus;
-  }).slice(0, 50);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [searchTerm, projectFilter, statusFilter]);
+
+  // Transform funnel data for display
+  const funnelData = data ? [
+    {
+      name: 'Walk-ins',
+      value: data.funnel.walk_ins + data.funnel.applied + data.funnel.booked + data.funnel.possession,
+      fill: 'hsl(var(--chart-4))'
+    },
+    {
+      name: 'Applied',
+      value: data.funnel.applied + data.funnel.booked + data.funnel.possession,
+      fill: 'hsl(var(--chart-3))'
+    },
+    {
+      name: 'Booked',
+      value: data.funnel.booked + data.funnel.possession,
+      fill: 'hsl(var(--chart-2))'
+    },
+    {
+      name: 'Possession',
+      value: data.funnel.possession,
+      fill: 'hsl(var(--kpi-positive))'
+    },
+  ] : [];
+
+  // Loading skeleton
+  if (loading && !data) {
+    return (
+      <DashboardLayout currentPage="CRM & Customer Funnel">
+        <div className="space-y-6 animate-fade-in">
+          <div className="grid grid-cols-5 gap-4">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} className="h-24 w-full" />
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-6">
+            <Skeleton className="h-64 w-full" />
+            <Skeleton className="h-64 w-full" />
+          </div>
+          <Skeleton className="h-96 w-full" />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // Error state
+  if (error && !data) {
+    return (
+      <DashboardLayout currentPage="CRM & Customer Funnel">
+        <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
+          <div className="text-center">
+            <h2 className="text-xl font-semibold text-foreground mb-2">Failed to Load Data</h2>
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <Button
+              onClick={() => {
+                setError(null);
+                setLoading(true);
+                Promise.all([
+                  fetchCRMCustomers(),
+                  fetchProjectComparison(),
+                ])
+                  .then(([crmData, projectsData]) => {
+                    setData(crmData);
+                    setProjects(projectsData);
+                  })
+                  .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load data'))
+                  .finally(() => setLoading(false));
+              }}
+              variant="outline"
+            >
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Retry
+            </Button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (!data) {
+    return (
+      <DashboardLayout currentPage="CRM & Customer Funnel">
+        <div className="flex flex-col items-center justify-center min-h-[400px]">
+          <p className="text-muted-foreground">No data available</p>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout currentPage="CRM & Customer Funnel">
@@ -75,42 +194,42 @@ export default function CRMCustomers() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Total Customers"
-            value={customers.length.toLocaleString()}
+            value={data.kpis.total_customers.toLocaleString()}
             icon={Users}
-            trend={8.2}
+            trend={data.kpis.walk_ins_trend}
             trendLabel="vs LM"
           />
           <KPICard
             title="Walk-ins (MTD)"
-            value={funnel.walkIns.toString()}
+            value={data.kpis.walk_ins_mtd.toString()}
             icon={UserPlus}
-            trend={12.5}
+            trend={data.kpis.walk_ins_trend}
             trendLabel="vs LM"
           />
           <KPICard
             title="Conversions (MTD)"
-            value={funnel.booked.toString()}
+            value={data.kpis.conversions_mtd.toString()}
             icon={UserCheck}
-            trend={5.3}
+            trend={data.kpis.conversions_trend}
             trendLabel="vs LM"
           />
           <KPICard
             title="Cancelled"
-            value={funnel.cancelled.toString()}
+            value={data.kpis.cancelled.toString()}
             icon={Ban}
-            trend={-3.2}
+            trend={data.kpis.cancelled_trend}
             trendLabel="vs LM"
           />
           <KPICard
             title="Possession Given"
-            value={funnel.possession.toString()}
+            value={data.kpis.possession.toString()}
             icon={Key}
-            trend={15.8}
+            trend={data.kpis.possession_trend}
             trendLabel="vs LM"
           />
         </div>
 
-        {/* Funnel & Journey */}
+        {/* Funnel & Cancellation Reasons */}
         <div className="grid grid-cols-2 gap-6">
           {/* Sales Funnel */}
           <div className="dashboard-section">
@@ -129,12 +248,12 @@ export default function CRMCustomers() {
                     <div
                       className="h-full rounded-lg transition-all duration-500"
                       style={{
-                        width: `${(item.value / funnelData[0].value) * 100}%`,
+                        width: `${funnelData[0].value > 0 ? (item.value / funnelData[0].value) * 100 : 0}%`,
                         backgroundColor: item.fill,
                       }}
                     />
                   </div>
-                  {index < funnelData.length - 1 && (
+                  {index < funnelData.length - 1 && funnelData[index].value > 0 && (
                     <div className="text-center text-xs text-muted-foreground mt-1">
                       ↓ {((funnelData[index + 1].value / item.value) * 100).toFixed(1)}% conversion
                     </div>
@@ -150,21 +269,27 @@ export default function CRMCustomers() {
               <Ban className="w-5 h-5 text-kpi-negative" />
               Cancellation Reasons
             </h3>
-            <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={cancellationReasons} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis type="number" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
-                <YAxis dataKey="reason" type="category" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} width={120} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'hsl(var(--card))',
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: '8px',
-                  }}
-                />
-                <Bar dataKey="count" fill="hsl(var(--kpi-negative))" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {data.cancellation_reasons.length > 0 ? (
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={data.cancellation_reasons} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis type="number" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
+                  <YAxis dataKey="reason" type="category" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} width={120} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'hsl(var(--card))',
+                      border: '1px solid hsl(var(--border))',
+                      borderRadius: '8px',
+                    }}
+                  />
+                  <Bar dataKey="count" fill="hsl(var(--kpi-negative))" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex items-center justify-center h-64 text-muted-foreground">
+                No cancellation data available
+              </div>
+            )}
           </div>
         </div>
 
@@ -191,8 +316,10 @@ export default function CRMCustomers() {
                 </SelectTrigger>
                 <SelectContent className="bg-popover">
                   <SelectItem value="all">All Projects</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  {projects?.projects.map((p) => (
+                    <SelectItem key={p.project_id} value={String(p.project_id)}>
+                      {p.name}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -211,52 +338,67 @@ export default function CRMCustomers() {
               </Select>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Customer ID</th>
-                  <th>Name</th>
-                  <th>Project</th>
-                  <th>Unit</th>
-                  <th>Type</th>
-                  <th>Status</th>
-                  <th>Booking Value</th>
-                  <th>Paid</th>
-                  <th>Outstanding</th>
-                  <th>Channel</th>
-                  <th>Satisfaction</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCustomers.map((customer) => {
-                  const project = projects.find(p => p.id === customer.projectId);
-                  return (
-                    <tr key={customer.id}>
-                      <td className="font-mono text-sm">{customer.id}</td>
-                      <td className="font-medium">{customer.name}</td>
-                      <td className="text-muted-foreground">{project?.name}</td>
-                      <td className="font-mono">{customer.unitNumber}</td>
-                      <td>{customer.unitType}</td>
-                      <td><StatusBadge status={customer.bookingStatus} size="sm" /></td>
-                      <td className="font-medium">{formatCurrency(customer.bookingValue)}</td>
-                      <td className="text-kpi-positive">{formatCurrency(customer.amountPaid)}</td>
-                      <td className="text-kpi-negative">{formatCurrency(customer.outstandingAmount)}</td>
-                      <td>{customer.salesChannel}</td>
-                      <td>
-                        <span className={customer.satisfactionScore >= 4 ? 'text-kpi-positive' : customer.satisfactionScore >= 3 ? 'text-kpi-warning' : 'text-kpi-negative'}>
-                          {customer.satisfactionScore.toFixed(1)} ★
-                        </span>
-                      </td>
+          {loading ? (
+            <div className="space-y-2">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} className="h-12 w-full" />
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Customer ID</th>
+                      <th>Name</th>
+                      <th>Project</th>
+                      <th>Unit</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Booking Value</th>
+                      <th>Paid</th>
+                      <th>Outstanding</th>
+                      <th>Channel</th>
+                      <th>Satisfaction</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="mt-4 text-sm text-muted-foreground">
-            Showing {filteredCustomers.length} of {customers.length} customers
-          </div>
+                  </thead>
+                  <tbody>
+                    {data.customers.length > 0 ? (
+                      data.customers.map((customer) => (
+                        <tr key={customer.id}>
+                          <td className="font-mono text-sm">{customer.id}</td>
+                          <td className="font-medium">{customer.name}</td>
+                          <td className="text-muted-foreground">{customer.project_name}</td>
+                          <td className="font-mono">{customer.unit_number}</td>
+                          <td>{customer.unit_type}</td>
+                          <td><StatusBadge status={customer.booking_status} size="sm" /></td>
+                          <td className="font-medium">{formatCurrency(customer.booking_value)}</td>
+                          <td className="text-kpi-positive">{formatCurrency(customer.amount_paid)}</td>
+                          <td className="text-kpi-negative">{formatCurrency(customer.outstanding_amount)}</td>
+                          <td>{customer.sales_channel}</td>
+                          <td>
+                            <span className={customer.satisfaction_score >= 4 ? 'text-kpi-positive' : customer.satisfaction_score >= 3 ? 'text-kpi-warning' : 'text-kpi-negative'}>
+                              {customer.satisfaction_score.toFixed(1)} ★
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={11} className="text-center text-muted-foreground py-8">
+                          No customers found
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 text-sm text-muted-foreground">
+                Showing {data.customers.length} of {data.total_count} customers
+              </div>
+            </>
+          )}
         </div>
       </div>
     </DashboardLayout>

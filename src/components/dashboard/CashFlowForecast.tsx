@@ -1,5 +1,6 @@
 import { Wallet, TrendingUp, TrendingDown, AlertTriangle, Calendar } from 'lucide-react';
 import { formatCurrency } from '@/data/mockData';
+import type { CashFlowForecastData, CashFlowForecastSummary } from '@/types/api';
 import {
   AreaChart,
   Area,
@@ -11,86 +12,19 @@ import {
   ReferenceLine,
 } from 'recharts';
 
-interface ForecastMonth {
-  month: string;
-  projectedInflow: number;
-  projectedOutflow: number;
-  netCashFlow: number;
-  cumulativeCash: number;
-  confidence: 'High' | 'Medium' | 'Low';
-  risks: string[];
+interface CashFlowForecastProps {
+  forecast: CashFlowForecastData[];
+  summary: CashFlowForecastSummary;
 }
 
-export const cashFlowForecast: ForecastMonth[] = [
-  {
-    month: 'Jan 2025',
-    projectedInflow: 195000000,
-    projectedOutflow: 145000000,
-    netCashFlow: 50000000,
-    cumulativeCash: 285000000,
-    confidence: 'High',
-    risks: [],
-  },
-  {
-    month: 'Feb 2025',
-    projectedInflow: 188000000,
-    projectedOutflow: 152000000,
-    netCashFlow: 36000000,
-    cumulativeCash: 321000000,
-    confidence: 'High',
-    risks: ['Green Valley OC pending'],
-  },
-  {
-    month: 'Mar 2025',
-    projectedInflow: 210000000,
-    projectedOutflow: 168000000,
-    netCashFlow: 42000000,
-    cumulativeCash: 363000000,
-    confidence: 'Medium',
-    risks: ['Quarterly tax payments due'],
-  },
-  {
-    month: 'Apr 2025',
-    projectedInflow: 175000000,
-    projectedOutflow: 158000000,
-    netCashFlow: 17000000,
-    cumulativeCash: 380000000,
-    confidence: 'Medium',
-    risks: ['Urban Oasis milestone payments'],
-  },
-  {
-    month: 'May 2025',
-    projectedInflow: 225000000,
-    projectedOutflow: 172000000,
-    netCashFlow: 53000000,
-    cumulativeCash: 433000000,
-    confidence: 'Low',
-    risks: ['Possession handovers', 'Market uncertainty'],
-  },
-  {
-    month: 'Jun 2025',
-    projectedInflow: 198000000,
-    projectedOutflow: 165000000,
-    netCashFlow: 33000000,
-    cumulativeCash: 466000000,
-    confidence: 'Low',
-    risks: ['Multiple contractor payments', 'Monsoon delays possible'],
-  },
-];
-
-const chartData = cashFlowForecast.map(f => ({
-  month: f.month.split(' ')[0],
-  inflow: f.projectedInflow / 10000000,
-  outflow: f.projectedOutflow / 10000000,
-  net: f.netCashFlow / 10000000,
-  cumulative: f.cumulativeCash / 10000000,
-}));
-
-export function CashFlowForecast() {
-  const totalInflow = cashFlowForecast.reduce((sum, f) => sum + f.projectedInflow, 0);
-  const totalOutflow = cashFlowForecast.reduce((sum, f) => sum + f.projectedOutflow, 0);
-  const avgMonthlyNet = (totalInflow - totalOutflow) / 6;
-  const lowConfidenceMonths = cashFlowForecast.filter(f => f.confidence === 'Low').length;
+export function CashFlowForecast({ forecast, summary }: CashFlowForecastProps) {
+  const chartData = forecast.map(f => ({
+    month: f.month.split(' ')[0],
+    inflow: f.projected_inflow / 10000000,
+    outflow: f.projected_outflow / 10000000,
+    net: f.net_cashflow / 10000000,
+    cumulative: f.cumulative_cash / 10000000,
+  }));
 
   return (
     <div className="dashboard-section">
@@ -106,28 +40,28 @@ export function CashFlowForecast() {
             <TrendingUp className="w-4 h-4 text-kpi-positive" />
             <span className="text-sm text-muted-foreground">Projected Inflow</span>
           </div>
-          <p className="text-2xl font-bold text-kpi-positive">{formatCurrency(totalInflow)}</p>
+          <p className="text-2xl font-bold text-kpi-positive">{formatCurrency(summary.total_inflow)}</p>
         </div>
         <div className="p-4 rounded-lg bg-kpi-negative/10 border border-kpi-negative/20">
           <div className="flex items-center gap-2 mb-2">
             <TrendingDown className="w-4 h-4 text-kpi-negative" />
             <span className="text-sm text-muted-foreground">Projected Outflow</span>
           </div>
-          <p className="text-2xl font-bold text-kpi-negative">{formatCurrency(totalOutflow)}</p>
+          <p className="text-2xl font-bold text-kpi-negative">{formatCurrency(summary.total_outflow)}</p>
         </div>
         <div className="p-4 rounded-lg bg-chart-4/10 border border-chart-4/20">
           <div className="flex items-center gap-2 mb-2">
             <Wallet className="w-4 h-4 text-chart-4" />
             <span className="text-sm text-muted-foreground">Avg Monthly Net</span>
           </div>
-          <p className="text-2xl font-bold text-chart-4">{formatCurrency(avgMonthlyNet)}</p>
+          <p className="text-2xl font-bold text-chart-4">{formatCurrency(summary.avg_monthly_net)}</p>
         </div>
         <div className="p-4 rounded-lg bg-kpi-warning/10 border border-kpi-warning/20">
           <div className="flex items-center gap-2 mb-2">
             <AlertTriangle className="w-4 h-4 text-kpi-warning" />
             <span className="text-sm text-muted-foreground">Low Confidence</span>
           </div>
-          <p className="text-2xl font-bold text-kpi-warning">{lowConfidenceMonths} months</p>
+          <p className="text-2xl font-bold text-kpi-warning">{summary.low_confidence_months} months</p>
         </div>
       </div>
 
@@ -178,18 +112,18 @@ export function CashFlowForecast() {
             </tr>
           </thead>
           <tbody>
-            {cashFlowForecast.map((month, index) => (
+            {forecast.map((month, index) => (
               <tr key={index}>
                 <td className="font-medium">{month.month}</td>
-                <td className="text-kpi-positive">{formatCurrency(month.projectedInflow)}</td>
-                <td className="text-kpi-negative">{formatCurrency(month.projectedOutflow)}</td>
-                <td className={month.netCashFlow >= 0 ? 'text-kpi-positive font-bold' : 'text-kpi-negative font-bold'}>
-                  {formatCurrency(month.netCashFlow)}
+                <td className="text-kpi-positive">{formatCurrency(month.projected_inflow)}</td>
+                <td className="text-kpi-negative">{formatCurrency(month.projected_outflow)}</td>
+                <td className={month.net_cashflow >= 0 ? 'text-kpi-positive font-bold' : 'text-kpi-negative font-bold'}>
+                  {formatCurrency(month.net_cashflow)}
                 </td>
-                <td className="font-medium">{formatCurrency(month.cumulativeCash)}</td>
+                <td className="font-medium">{formatCurrency(month.cumulative_cash)}</td>
                 <td>
                   <span className={`status-pill ${
-                    month.confidence === 'High' ? 'status-green' : 
+                    month.confidence === 'High' ? 'status-green' :
                     month.confidence === 'Medium' ? 'status-amber' : 'status-red'
                   }`}>
                     {month.confidence}
@@ -200,6 +134,13 @@ export function CashFlowForecast() {
                 </td>
               </tr>
             ))}
+            {forecast.length === 0 && (
+              <tr>
+                <td colSpan={7} className="text-center text-muted-foreground py-4">
+                  No forecast data available
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

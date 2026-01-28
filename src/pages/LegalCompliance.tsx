@@ -1,8 +1,10 @@
+import { useQuery } from '@tanstack/react-query';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { legalCases, complianceItems, projects } from '@/data/mockData';
-import { Scale, Shield, AlertTriangle, CheckCircle2, Clock, FileCheck } from 'lucide-react';
+import { fetchLegalCompliance } from '@/lib/api';
+import type { LegalComplianceResponse } from '@/types/api';
+import { Scale, Shield, AlertTriangle, Clock, FileCheck, Loader2 } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -17,58 +19,47 @@ import {
 } from 'recharts';
 
 export default function LegalCompliance() {
-  // Case statistics
-  const activeCases = legalCases.filter(c => c.status === 'Active').length;
-  const pendingCases = legalCases.filter(c => c.status === 'Pending').length;
-  const resolvedCases = legalCases.filter(c => c.status === 'Resolved').length;
-  const highSeverityCases = legalCases.filter(c => c.severity === 'High').length;
-
-  // Compliance statistics
-  const compliantItems = complianceItems.filter(c => c.status === 'Compliant').length;
-  const pendingCompliance = complianceItems.filter(c => c.status === 'Pending').length;
-  const nonCompliantItems = complianceItems.filter(c => c.status === 'Non-Compliant').length;
-
-  // Case type distribution
-  const caseTypes = legalCases.reduce((acc, c) => {
-    const existing = acc.find(a => a.type === c.caseType);
-    if (existing) {
-      existing.count++;
-    } else {
-      acc.push({ type: c.caseType, count: 1 });
-    }
-    return acc;
-  }, [] as { type: string; count: number }[]);
-
-  // Compliance by project
-  const complianceByProject = projects.map(p => {
-    const items = complianceItems.filter(c => c.projectId === p.id);
-    const compliant = items.filter(c => c.status === 'Compliant').length;
-    return {
-      name: p.name.split(' ')[0],
-      total: items.length,
-      compliant,
-      pending: items.filter(c => c.status === 'Pending').length,
-      nonCompliant: items.filter(c => c.status === 'Non-Compliant').length,
-      score: items.length > 0 ? ((compliant / items.length) * 100).toFixed(0) : '100',
-    };
+  // Fetch legal compliance data
+  const { data, isLoading, error } = useQuery<LegalComplianceResponse>({
+    queryKey: ['legalCompliance'],
+    queryFn: fetchLegalCompliance,
   });
 
-  // Compliance status pie
-  const complianceStatusData = [
-    { name: 'Compliant', value: compliantItems, color: 'hsl(var(--kpi-positive))' },
-    { name: 'Pending', value: pendingCompliance, color: 'hsl(var(--kpi-warning))' },
-    { name: 'Non-Compliant', value: nonCompliantItems, color: 'hsl(var(--kpi-negative))' },
-  ];
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="Legal & Compliance">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading legal compliance data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // RERA Status
-  const reraStatus = projects.map(p => {
-    const rera = complianceItems.find(c => c.projectId === p.id && c.type === 'RERA Registration');
-    return {
-      project: p.name,
-      status: rera?.status || 'Unknown',
-      dueDate: rera?.dueDate || 'N/A',
-    };
-  });
+  if (error || !data) {
+    return (
+      <DashboardLayout currentPage="Legal & Compliance">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load legal compliance data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Please restart the backend server'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  const {
+    kpis,
+    case_types,
+    compliance_status,
+    legal_cases,
+    compliance_by_project,
+    rera_status,
+    non_compliant_items,
+  } = data;
 
   return (
     <DashboardLayout currentPage="Legal & Compliance">
@@ -77,33 +68,33 @@ export default function LegalCompliance() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Active Cases"
-            value={activeCases.toString()}
+            value={kpis.active_cases.toString()}
             icon={Scale}
-            subtitle={`${highSeverityCases} high severity`}
+            subtitle={`${kpis.high_severity_cases} high severity`}
           />
           <KPICard
             title="Pending Cases"
-            value={pendingCases.toString()}
+            value={kpis.pending_cases.toString()}
             icon={Clock}
-            trend={-15.2}
+            trend={kpis.pending_cases_trend ?? undefined}
             trendLabel="vs LQ"
           />
           <KPICard
             title="Compliance Score"
-            value={`${((compliantItems / complianceItems.length) * 100).toFixed(0)}%`}
+            value={`${kpis.compliance_score}%`}
             icon={Shield}
-            trend={3.5}
+            trend={kpis.compliance_score_trend ?? undefined}
             trendLabel="vs LM"
           />
           <KPICard
             title="Non-Compliant"
-            value={nonCompliantItems.toString()}
+            value={kpis.non_compliant.toString()}
             icon={AlertTriangle}
             subtitle="Requires attention"
           />
           <KPICard
             title="RERA Compliant"
-            value={`${projects.length}/${projects.length}`}
+            value={`${kpis.rera_compliant}/${kpis.total_projects}`}
             icon={FileCheck}
             subtitle="All projects"
           />
@@ -118,7 +109,7 @@ export default function LegalCompliance() {
               Legal Cases by Type
             </h3>
             <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={caseTypes}>
+              <BarChart data={case_types}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="type" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -132,6 +123,11 @@ export default function LegalCompliance() {
                 <Bar dataKey="count" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} name="Cases" />
               </BarChart>
             </ResponsiveContainer>
+            {case_types.length === 0 && (
+              <div className="text-center py-8 text-muted-foreground">
+                No legal cases data available
+              </div>
+            )}
           </div>
 
           {/* Compliance Status */}
@@ -145,7 +141,7 @@ export default function LegalCompliance() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={complianceStatusData}
+                      data={compliance_status}
                       cx="50%"
                       cy="50%"
                       innerRadius={35}
@@ -153,7 +149,7 @@ export default function LegalCompliance() {
                       paddingAngle={2}
                       dataKey="value"
                     >
-                      {complianceStatusData.map((entry, index) => (
+                      {compliance_status.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -161,7 +157,7 @@ export default function LegalCompliance() {
                 </ResponsiveContainer>
               </div>
               <div className="flex-1 space-y-2">
-                {complianceStatusData.map((item) => (
+                {compliance_status.map((item) => (
                   <div key={item.name} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
@@ -195,25 +191,29 @@ export default function LegalCompliance() {
                 </tr>
               </thead>
               <tbody>
-                {legalCases.map((case_) => {
-                  const project = projects.find(p => p.id === case_.projectId);
-                  return (
-                    <tr key={case_.id}>
-                      <td className="font-mono text-sm">{case_.id}</td>
-                      <td className="font-medium">{project?.name}</td>
-                      <td>{case_.caseType}</td>
-                      <td className="text-muted-foreground max-w-xs truncate">{case_.description}</td>
-                      <td className="text-muted-foreground">{case_.filingDate}</td>
-                      <td>
-                        <StatusBadge 
-                          status={case_.severity === 'High' ? 'Delayed' : case_.severity === 'Medium' ? 'At Risk' : 'On Track'} 
-                          size="sm" 
-                        />
-                      </td>
-                      <td><StatusBadge status={case_.status} size="sm" /></td>
-                    </tr>
-                  );
-                })}
+                {legal_cases.map((case_) => (
+                  <tr key={case_.id}>
+                    <td className="font-mono text-sm">{case_.id}</td>
+                    <td className="font-medium">{case_.project_name}</td>
+                    <td>{case_.case_type}</td>
+                    <td className="text-muted-foreground max-w-xs truncate">{case_.description}</td>
+                    <td className="text-muted-foreground">{case_.filing_date}</td>
+                    <td>
+                      <StatusBadge
+                        status={case_.severity === 'High' ? 'Delayed' : case_.severity === 'Medium' ? 'At Risk' : 'On Track'}
+                        size="sm"
+                      />
+                    </td>
+                    <td><StatusBadge status={case_.status} size="sm" /></td>
+                  </tr>
+                ))}
+                {legal_cases.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="text-center py-4 text-muted-foreground">
+                      No legal cases found
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -240,20 +240,27 @@ export default function LegalCompliance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {complianceByProject.map((p) => (
+                  {compliance_by_project.map((p) => (
                     <tr key={p.name}>
                       <td className="font-medium">{p.name}</td>
                       <td>{p.total}</td>
                       <td className="text-kpi-positive">{p.compliant}</td>
                       <td className="text-kpi-warning">{p.pending}</td>
-                      <td className="text-kpi-negative">{p.nonCompliant}</td>
+                      <td className="text-kpi-negative">{p.non_compliant}</td>
                       <td>
-                        <span className={Number(p.score) >= 80 ? 'text-kpi-positive font-bold' : Number(p.score) >= 60 ? 'text-kpi-warning' : 'text-kpi-negative'}>
+                        <span className={p.score >= 80 ? 'text-kpi-positive font-bold' : p.score >= 60 ? 'text-kpi-warning' : 'text-kpi-negative'}>
                           {p.score}%
                         </span>
                       </td>
                     </tr>
                   ))}
+                  {compliance_by_project.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="text-center py-4 text-muted-foreground">
+                        No compliance data available
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -275,13 +282,20 @@ export default function LegalCompliance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {reraStatus.map((r) => (
+                  {rera_status.map((r) => (
                     <tr key={r.project}>
                       <td className="font-medium">{r.project}</td>
                       <td><StatusBadge status={r.status} size="sm" /></td>
-                      <td className="text-muted-foreground">{r.dueDate}</td>
+                      <td className="text-muted-foreground">{r.valid_until}</td>
                     </tr>
                   ))}
+                  {rera_status.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="text-center py-4 text-muted-foreground">
+                        No RERA data available
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -289,28 +303,25 @@ export default function LegalCompliance() {
         </div>
 
         {/* Non-Compliant Items Alert */}
-        {nonCompliantItems > 0 && (
+        {non_compliant_items.length > 0 && (
           <div className="dashboard-section border-kpi-negative/50 bg-kpi-negative/5">
             <h3 className="section-title text-kpi-negative">
               <AlertTriangle className="w-5 h-5" />
               Critical Non-Compliance Items
             </h3>
             <div className="space-y-3">
-              {complianceItems.filter(c => c.status === 'Non-Compliant').map((item) => {
-                const project = projects.find(p => p.id === item.projectId);
-                return (
-                  <div key={item.id} className="flex items-center justify-between p-3 rounded-lg bg-card">
-                    <div>
-                      <p className="font-medium">{item.type}</p>
-                      <p className="text-sm text-muted-foreground">{project?.name} - {item.description}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm text-kpi-negative font-medium">Due: {item.dueDate}</p>
-                      <button className="text-sm text-primary hover:underline mt-1">Take Action</button>
-                    </div>
+              {non_compliant_items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between p-3 rounded-lg bg-card">
+                  <div>
+                    <p className="font-medium">{item.type}</p>
+                    <p className="text-sm text-muted-foreground">{item.project_name} - {item.description}</p>
                   </div>
-                );
-              })}
+                  <div className="text-right">
+                    <p className="text-sm text-kpi-negative font-medium">Due: {item.due_date}</p>
+                    <button className="text-sm text-primary hover:underline mt-1">Take Action</button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}

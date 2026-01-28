@@ -1,8 +1,11 @@
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { marketingData, formatCurrency } from '@/data/mockData';
-import { Megaphone, Target, Users, DollarSign, TrendingUp, BarChart3 } from 'lucide-react';
+import { formatCurrency } from '@/data/mockData';
+import { fetchMarketingROI } from '@/lib/api';
+import type { MarketingROIResponse } from '@/types/api';
+import { Megaphone, Target, Users, DollarSign, TrendingUp, BarChart3, Loader2, AlertCircle } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -21,39 +24,89 @@ import {
 } from 'recharts';
 
 export default function MarketingROI() {
-  // Calculate totals
-  const totalSpend = marketingData.reduce((sum, c) => sum + c.spend, 0);
-  const totalLeads = marketingData.reduce((sum, c) => sum + c.leads, 0);
-  const totalBookings = marketingData.reduce((sum, c) => sum + c.bookings, 0);
-  const avgCostPerLead = totalSpend / totalLeads;
-  const avgCostPerBooking = totalSpend / totalBookings;
-  const avgROI = marketingData.reduce((sum, c) => sum + c.roi, 0) / marketingData.length;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<MarketingROIResponse | null>(null);
 
-  // Channel-wise spend
-  const channelSpend = [
-    { name: 'Digital', value: marketingData.filter(m => m.channel === 'Digital').reduce((s, m) => s + m.spend, 0) },
-    { name: 'Broker', value: marketingData.filter(m => m.channel === 'Broker').reduce((s, m) => s + m.spend, 0) },
-    { name: 'Direct', value: marketingData.filter(m => m.channel === 'Direct').reduce((s, m) => s + m.spend, 0) },
-  ];
+  useEffect(() => {
+    loadData();
+  }, []);
 
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const resp = await fetchMarketingROI();
+      setData(resp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load marketing ROI data');
+      console.error('Error fetching marketing ROI:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const kpis = data?.kpis;
+  const totalSpend = kpis?.total_spend_ytd ?? 0;
+  const totalLeads = kpis?.total_leads ?? 0;
+  const totalBookings = kpis?.total_bookings ?? 0;
+  const avgCostPerLead = kpis?.cost_per_lead ?? 0;
+  const avgCostPerBooking = kpis?.cost_per_booking ?? 0;
+  const avgROI = kpis?.avg_roi ?? 0;
+
+  const channelSpend = (data?.channel_spend ?? []).map((c) => ({
+    name: c.channel,
+    value: c.spend,
+  }));
   const channelColors = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))'];
 
-  // Campaign performance for scatter
-  const scatterData = marketingData.map(m => ({
+  const campaigns = data?.campaigns ?? [];
+  const scatterData = campaigns.map((m) => ({
     name: m.campaign.split(' ')[0],
     x: m.spend / 100000,
     y: m.roi,
     z: m.bookings,
   }));
 
-  // Location demand heatmap data
-  const locationDemand = [
-    { location: 'Mumbai - Andheri', enquiries: 450, bookings: 42, score: 9.3 },
-    { location: 'Pune - Baner', enquiries: 380, bookings: 38, score: 8.8 },
-    { location: 'Bangalore - Whitefield', enquiries: 520, bookings: 35, score: 7.5 },
-    { location: 'Hyderabad - Gachibowli', enquiries: 290, bookings: 28, score: 8.2 },
-    { location: 'Chennai - OMR', enquiries: 340, bookings: 25, score: 7.1 },
-  ];
+  const locationDemand = (data?.location_demand ?? []).map((loc) => ({
+    location: loc.location,
+    enquiries: loc.enquiries,
+    bookings: loc.bookings,
+    score: loc.demand_score,
+  }));
+
+  if (loading) {
+    return (
+      <DashboardLayout currentPage="Marketing & ROI">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-primary" />
+            <p className="text-muted-foreground">Loading marketing ROI data...</p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Marketing & ROI">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <AlertCircle className="w-8 h-8 mx-auto mb-4 text-destructive" />
+            <h3 className="text-lg font-semibold mb-2">Failed to Load Data</h3>
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <button
+              onClick={loadData}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout currentPage="Marketing & ROI">
@@ -64,36 +117,30 @@ export default function MarketingROI() {
             title="Total Spend (YTD)"
             value={formatCurrency(totalSpend)}
             icon={Megaphone}
-            trend={-5.2}
-            trendLabel="vs budget"
+            trend={kpis?.spend_trend}
+            trendLabel="vs LY"
           />
           <KPICard
             title="Total Leads"
             value={totalLeads.toLocaleString()}
             icon={Users}
-            trend={12.5}
+            trend={kpis?.leads_trend}
             trendLabel="vs LY"
           />
           <KPICard
             title="Cost Per Lead"
             value={formatCurrency(avgCostPerLead)}
             icon={Target}
-            trend={-8.3}
-            trendLabel="improving"
           />
           <KPICard
             title="Cost Per Booking"
             value={formatCurrency(avgCostPerBooking)}
             icon={DollarSign}
-            trend={-12.1}
-            trendLabel="improving"
           />
           <KPICard
             title="Avg ROI"
             value={`${avgROI.toFixed(1)}x`}
             icon={TrendingUp}
-            trend={15.3}
-            trendLabel="vs LY"
           />
         </div>
 
@@ -105,7 +152,7 @@ export default function MarketingROI() {
               Campaign Performance
             </h3>
             <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={marketingData} layout="vertical">
+              <BarChart data={campaigns} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis type="number" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis dataKey="campaign" type="category" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} width={140} />
@@ -143,7 +190,7 @@ export default function MarketingROI() {
                       dataKey="value"
                     >
                       {channelSpend.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={channelColors[index]} />
+                        <Cell key={`cell-${index}`} fill={channelColors[index % channelColors.length]} />
                       ))}
                     </Pie>
                   </PieChart>
@@ -153,7 +200,7 @@ export default function MarketingROI() {
                 {channelSpend.map((item, index) => (
                   <div key={item.name} className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: channelColors[index] }} />
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: channelColors[index % channelColors.length] }} />
                       <span className="text-sm">{item.name}</span>
                     </div>
                     <span className="font-medium">{formatCurrency(item.value)}</span>
@@ -218,7 +265,7 @@ export default function MarketingROI() {
                           <div className="w-20 h-2 bg-muted rounded-full overflow-hidden">
                             <div
                               className="h-full rounded-full bg-chart-2"
-                              style={{ width: `${loc.score * 10}%` }}
+                              style={{ width: `${Math.min(loc.score * 10, 100)}%` }}
                             />
                           </div>
                           <span className="text-sm font-medium">{loc.score}</span>
@@ -254,26 +301,30 @@ export default function MarketingROI() {
                 </tr>
               </thead>
               <tbody>
-                {marketingData.map((campaign) => (
-                  <tr key={campaign.campaign}>
-                    <td className="font-medium">{campaign.campaign}</td>
-                    <td>{campaign.channel}</td>
-                    <td>{formatCurrency(campaign.spend)}</td>
-                    <td>{campaign.leads}</td>
-                    <td className="text-kpi-positive font-medium">{campaign.bookings}</td>
-                    <td>{formatCurrency(campaign.spend / campaign.leads)}</td>
-                    <td>{formatCurrency(campaign.spend / campaign.bookings)}</td>
-                    <td className={campaign.roi >= 3 ? 'text-kpi-positive font-bold' : campaign.roi >= 2 ? 'text-kpi-warning' : 'text-kpi-negative'}>
-                      {campaign.roi.toFixed(1)}x
-                    </td>
-                    <td>
-                      <StatusBadge 
-                        status={campaign.roi >= 3 ? 'On Track' : campaign.roi >= 2 ? 'At Risk' : 'Delayed'} 
-                        size="sm" 
-                      />
-                    </td>
-                  </tr>
-                ))}
+                {campaigns.map((campaign) => {
+                  const costPerLead = campaign.leads > 0 ? campaign.cost_per_lead : campaign.spend;
+                  const costPerBooking = campaign.bookings > 0 ? campaign.cost_per_booking : campaign.spend;
+                  return (
+                    <tr key={campaign.campaign_code || campaign.campaign}>
+                      <td className="font-medium">{campaign.campaign}</td>
+                      <td>{campaign.channel}</td>
+                      <td>{formatCurrency(campaign.spend)}</td>
+                      <td>{campaign.leads}</td>
+                      <td className="text-kpi-positive font-medium">{campaign.bookings}</td>
+                      <td>{formatCurrency(costPerLead)}</td>
+                      <td>{formatCurrency(costPerBooking)}</td>
+                      <td className={campaign.roi >= 3 ? 'text-kpi-positive font-bold' : campaign.roi >= 2 ? 'text-kpi-warning' : 'text-kpi-negative'}>
+                        {campaign.roi.toFixed(1)}x
+                      </td>
+                      <td>
+                        <StatusBadge
+                          status={campaign.status}
+                          size="sm"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

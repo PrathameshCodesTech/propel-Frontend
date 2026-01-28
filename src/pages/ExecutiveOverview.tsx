@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { ProgressBar } from '@/components/dashboard/ProgressBar';
 import { DrilldownModal } from '@/components/dashboard/DrilldownModal';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Button } from '@/components/ui/button';
 import {
   Building2,
   IndianRupee,
@@ -15,16 +17,9 @@ import {
   AlertCircle,
   Wallet,
   Brain,
+  RefreshCw,
 } from 'lucide-react';
-import {
-  projects,
-  getPortfolioSummary,
-  formatCurrency,
-  financialData,
-  complaints,
-  complianceItems,
-  customers,
-} from '@/data/mockData';
+import { formatCurrency } from '@/data/mockData';
 import {
   AreaChart,
   Area,
@@ -39,63 +34,209 @@ import {
   BarChart,
   Bar,
 } from 'recharts';
-import { delayPredictions } from '@/components/dashboard/AIDelayPrediction';
+import { fetchExecutiveOverview, fetchProjectDetails } from '@/lib/api';
+import type { ExecutiveOverviewResponse, ProjectDetailResponse, ProjectStatusData } from '@/types/api';
+
+// Transform API date format (YYYY-MM) to display format (MMM YYYY)
+function formatMonth(dateStr: string): string {
+  const [year, month] = dateStr.split('-');
+  const date = new Date(parseInt(year), parseInt(month) - 1);
+  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+// Transform API revenue/cash data for charts (convert to Cr)
+function transformRevenueData(apiData: ExecutiveOverviewResponse['revenue_trend']) {
+  return apiData.x.map((dateStr, index) => ({
+    month: formatMonth(dateStr),
+    booked: apiData.series[0].data[index] / 10000000, // Convert to Cr
+    collected: apiData.series[1].data[index] / 10000000,
+  }));
+}
+
+function transformCashData(apiData: ExecutiveOverviewResponse['cash_position']) {
+  // Take last 6 months
+  const last6Months = apiData.x.slice(-6);
+  return last6Months.map((dateStr, index) => {
+    const fullIndex = apiData.x.indexOf(dateStr);
+    return {
+      month: formatMonth(dateStr),
+      inflow: apiData.series[0].data[fullIndex] / 10000000, // Convert to Cr
+      outflow: apiData.series[1].data[fullIndex] / 10000000,
+    };
+  });
+}
 
 export default function ExecutiveOverview() {
   const [unitsModalOpen, setUnitsModalOpen] = useState(false);
   const [revenueModalOpen, setRevenueModalOpen] = useState(false);
   const [cashModalOpen, setCashModalOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
-  const [selectedProject, setSelectedProject] = useState<typeof projects[0] | null>(null);
+  const [selectedProjectDetail, setSelectedProjectDetail] = useState<ProjectDetailResponse | null>(null);
+  
+  // API data states
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<ExecutiveOverviewResponse | null>(null);
+  const [projectDetailLoading, setProjectDetailLoading] = useState(false);
 
-  const summary = getPortfolioSummary();
+  // Fetch executive overview data on mount
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const response = await fetchExecutiveOverview(12);
+        setData(response);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load data');
+        console.error('Error fetching executive overview:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
-  const unitData = [
-    { name: 'Sold', value: summary.soldUnits, color: 'hsl(var(--kpi-positive))' },
-    { name: 'Booked', value: summary.bookedUnits, color: 'hsl(var(--kpi-warning))' },
-    { name: 'Blocked', value: summary.blockedUnits, color: 'hsl(var(--chart-4))' },
-    { name: 'Unsold', value: summary.unsoldUnits, color: 'hsl(var(--muted-foreground))' },
-  ];
+    loadData();
+  }, []);
 
-  const revenueData = financialData.map((d) => ({
-    month: d.month.split(' ')[0],
-    booked: d.revenueBooked / 10000000,
-    collected: d.revenueCollected / 10000000,
-  }));
+  // Transform API data to frontend format
+  const summary = data ? {
+    totalUnits: data.kpis.total_units,
+    soldUnits: data.kpis.sold_units,
+    bookedUnits: data.kpis.booked_units,
+    blockedUnits: data.kpis.blocked_units,
+    unsoldUnits: data.kpis.unsold_units,
+    revenueBooked: data.kpis.revenue_booked,
+    revenueCollected: data.kpis.revenue_collected,
+    outstanding: data.kpis.outstanding,
+    avgProgress: data.kpis.avg_construction,
+    avgSatisfaction: data.kpis.customer_satisfaction,
+    onTrackProjects: data.kpis.on_track_projects,
+    atRiskProjects: data.kpis.at_risk_projects,
+    delayedProjects: data.kpis.delayed_projects,
+  } : {
+    totalUnits: 0,
+    soldUnits: 0,
+    bookedUnits: 0,
+    blockedUnits: 0,
+    unsoldUnits: 0,
+    revenueBooked: 0,
+    revenueCollected: 0,
+    outstanding: 0,
+    avgProgress: 0,
+    avgSatisfaction: 0,
+    onTrackProjects: 0,
+    atRiskProjects: 0,
+    delayedProjects: 0,
+  };
 
-  const cashData = financialData.slice(-6).map((d) => ({
-    month: d.month.split(' ')[0],
-    inflow: d.cashInflow / 10000000,
-    outflow: d.cashOutflow / 10000000,
-  }));
+  const unitData = data ? [
+    { name: 'Sold', value: data.kpis.sold_units, color: 'hsl(var(--kpi-positive))' },
+    { name: 'Booked', value: data.kpis.booked_units, color: 'hsl(var(--kpi-warning))' },
+    { name: 'Blocked', value: data.kpis.blocked_units, color: 'hsl(var(--chart-4))' },
+    { name: 'Unsold', value: data.kpis.unsold_units, color: 'hsl(var(--muted-foreground))' },
+  ] : [];
 
-  const openComplaints = complaints.filter(c => c.status === 'Open' || c.status === 'Escalated').length;
-  const criticalCompliance = complianceItems.filter(c => c.status === 'Non-Compliant').length;
-
-  // AI Delay Summary
-  const highRiskProjects = delayPredictions.filter(p => p.predictedDelay > 60).length;
-  const avgPredictedDelay = Math.round(delayPredictions.reduce((sum, p) => sum + p.predictedDelay, 0) / delayPredictions.length);
+  const revenueData = data ? transformRevenueData(data.revenue_trend) : [];
+  const cashData = data ? transformCashData(data.cash_position) : [];
 
   // Project-wise unit breakdown for drilldown
-  const projectUnits = projects.map(p => ({
-    name: p.name.split(' ')[0],
-    sold: p.soldUnits,
-    booked: p.bookedUnits,
-    blocked: p.blockedUnits,
-    unsold: p.totalUnits - p.soldUnits - p.bookedUnits - p.blockedUnits,
-  }));
+  const projectUnits = data ? data.projects_status.map(p => ({
+    name: p.project_name.split(' ')[0],
+    sold: p.units_sold,
+    booked: p.units_booked,
+    blocked: p.units_blocked,
+    unsold: p.total_units - p.units_sold - p.units_booked - p.units_blocked,
+  })) : [];
 
-  // Historical revenue data for drilldown
+  // Historical revenue data for drilldown (keeping mock for now as API doesn't provide quarterly data)
   const historicalRevenue = [
     { year: '2022', q1: 85, q2: 92, q3: 98, q4: 112 },
     { year: '2023', q1: 125, q2: 138, q3: 152, q4: 168 },
     { year: '2024', q1: 185, q2: 198, q3: 215, q4: 235 },
   ];
 
-  const handleProjectClick = (project: typeof projects[0]) => {
-    setSelectedProject(project);
-    setProjectModalOpen(true);
+  const handleProjectClick = async (project: ProjectStatusData) => {
+    try {
+      setProjectDetailLoading(true);
+      const projectDetail = await fetchProjectDetails(project.project_id);
+      setSelectedProjectDetail(projectDetail);
+      setProjectModalOpen(true);
+    } catch (err) {
+      console.error('Error fetching project details:', err);
+      // Fallback: use data from projects_status
+      setSelectedProjectDetail({
+        project: {
+          id: project.project_id,
+          name: project.project_name,
+          location: project.location,
+          status: project.status,
+          planned_start_date: null,
+          expected_completion_date: null,
+        },
+        kpi: {
+          total_units: project.total_units,
+          units_sold: project.units_sold,
+          units_booked: project.units_booked,
+          units_blocked: project.units_blocked,
+          construction_percent: project.construction_percent,
+          planned_percent: project.planned_percent,
+          revenue_booked: project.revenue_booked,
+          revenue_collected: project.revenue_collected,
+          outstanding: project.outstanding,
+        },
+      });
+      setProjectModalOpen(true);
+    } finally {
+      setProjectDetailLoading(false);
+    }
   };
+
+  // Loading skeleton component
+  if (loading) {
+    return (
+      <DashboardLayout currentPage="CEO Executive Overview">
+        <div className="space-y-6">
+          <div className="grid grid-cols-5 gap-4">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} className="h-32" />
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-6">
+            <Skeleton className="h-64" />
+            <Skeleton className="h-64 col-span-2" />
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // Error state
+  if (error) {
+    return (
+      <DashboardLayout currentPage="CEO Executive Overview">
+        <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
+          <AlertCircle className="w-16 h-16 text-kpi-negative" />
+          <h2 className="text-2xl font-semibold">Failed to Load Data</h2>
+          <p className="text-muted-foreground">{error}</p>
+          <Button onClick={() => window.location.reload()} variant="outline">
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Retry
+          </Button>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // No data state
+  if (!data) {
+    return (
+      <DashboardLayout currentPage="CEO Executive Overview">
+        <div className="flex flex-col items-center justify-center min-h-[400px]">
+          <p className="text-muted-foreground">No data available</p>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout currentPage="CEO Executive Overview">
@@ -107,40 +248,40 @@ export default function ExecutiveOverview() {
             value={summary.totalUnits.toLocaleString()}
             subtitle={`${summary.soldUnits} sold`}
             icon={Building2}
-            trend={8.5}
-            trendLabel="vs LY"
+            trend={data.kpis.trends.total_units.value ?? undefined}
+            trendLabel={data.kpis.trends.total_units.label}
           />
           <KPICard
             title="Revenue Booked"
             value={formatCurrency(summary.revenueBooked)}
             subtitle={`Collected: ${formatCurrency(summary.revenueCollected)}`}
             icon={IndianRupee}
-            trend={12.3}
-            trendLabel="vs LQ"
+            trend={data.kpis.trends.revenue_booked.value ?? undefined}
+            trendLabel={data.kpis.trends.revenue_booked.label}
           />
           <KPICard
             title="Outstanding"
             value={formatCurrency(summary.outstanding)}
-            subtitle={`${((summary.outstanding / summary.revenueBooked) * 100).toFixed(1)}% of booked`}
+            subtitle={`${summary.revenueBooked > 0 ? ((summary.outstanding / summary.revenueBooked) * 100).toFixed(1) : 0}% of booked`}
             icon={Wallet}
-            trend={-5.2}
-            trendLabel="vs LM"
+            trend={data.kpis.trends.outstanding.value ?? undefined}
+            trendLabel={data.kpis.trends.outstanding.label}
           />
           <KPICard
             title="Avg Construction"
             value={`${summary.avgProgress.toFixed(1)}%`}
             subtitle={`${summary.onTrackProjects} on track`}
             icon={HardHat}
-            trend={3.8}
-            trendLabel="vs plan"
+            trend={data.kpis.trends.avg_construction.value ?? undefined}
+            trendLabel={data.kpis.trends.avg_construction.label}
           />
           <KPICard
             title="Customer Satisfaction"
             value={summary.avgSatisfaction.toFixed(1)}
             subtitle="Avg rating / 5.0"
             icon={Users}
-            trend={2.1}
-            trendLabel="vs LQ"
+            trend={data.kpis.trends.customer_satisfaction.value ?? undefined}
+            trendLabel={data.kpis.trends.customer_satisfaction.label}
           />
         </div>
 
@@ -235,9 +376,9 @@ export default function ExecutiveOverview() {
               Project Status
             </h3>
             <div className="space-y-4">
-              {projects.map((project) => (
+              {data.projects_status.map((project) => (
                 <div
-                  key={project.id}
+                  key={project.project_id}
                   className="flex items-center justify-between p-4 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors cursor-pointer"
                   onClick={() => handleProjectClick(project)}
                 >
@@ -246,17 +387,21 @@ export default function ExecutiveOverview() {
                       <Building2 className="w-5 h-5 text-primary" />
                     </div>
                     <div>
-                      <h4 className="font-medium">{project.name}</h4>
+                      <h4 className="font-medium">{project.project_name}</h4>
                       <p className="text-sm text-muted-foreground">{project.location}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-6">
                     <div className="text-right">
                       <p className="text-sm text-muted-foreground">Units Sold</p>
-                      <p className="font-semibold">{project.soldUnits}/{project.totalUnits}</p>
+                      <p className="font-semibold">{project.units_sold}/{project.total_units}</p>
                     </div>
                     <div className="w-32">
-                      <ProgressBar value={project.constructionProgress} plannedValue={project.plannedProgress} size="sm" />
+                      <ProgressBar 
+                        value={project.construction_percent} 
+                        plannedValue={project.planned_percent || undefined} 
+                        size="sm" 
+                      />
                     </div>
                     <StatusBadge status={project.status} />
                   </div>
@@ -274,7 +419,10 @@ export default function ExecutiveOverview() {
             </h3>
             <div className="mb-4">
               <p className="text-3xl font-bold text-foreground">
-                {formatCurrency(financialData[financialData.length - 1].cashInflow - financialData[financialData.length - 1].cashOutflow)}
+                {cashData.length > 0 
+                  ? formatCurrency((cashData[cashData.length - 1].inflow - cashData[cashData.length - 1].outflow) * 10000000)
+                  : formatCurrency(data.kpis.net_cashflow_mtd)
+                }
               </p>
               <p className="text-sm text-muted-foreground">Net Cash Flow (This Month)</p>
             </div>
@@ -300,12 +448,14 @@ export default function ExecutiveOverview() {
                 <Brain className="w-5 h-5 text-chart-5" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{highRiskProjects}</p>
+                <p className="text-2xl font-bold">{data.kpis.at_risk_projects + data.kpis.stalled_projects}</p>
                 <p className="text-sm text-muted-foreground">AI Risk Alerts</p>
               </div>
             </div>
             <p className="text-sm text-muted-foreground">
-              Avg predicted delay: <span className="font-semibold text-kpi-warning">{avgPredictedDelay} days</span>
+              Projects needing attention: <span className="font-semibold text-kpi-warning">
+                {data.kpis.at_risk_projects} at-risk, {data.kpis.stalled_projects} stalled
+              </span>
             </p>
           </div>
 
@@ -320,12 +470,15 @@ export default function ExecutiveOverview() {
               </div>
             </div>
             <div className="space-y-1">
-              {projects.filter(p => p.status === 'delayed').slice(0, 2).map(p => (
-                <div key={p.id} className="text-sm truncate">
-                  <span className="font-medium">{p.name.split(' ')[0]}</span>
-                  <span className="text-muted-foreground"> - {p.plannedProgress - p.constructionProgress}%</span>
-                </div>
-              ))}
+              {data.projects_status
+                .filter(p => p.status === 'delayed')
+                .slice(0, 2)
+                .map(p => (
+                  <div key={p.project_id} className="text-sm truncate">
+                    <span className="font-medium">{p.project_name.split(' ')[0]}</span>
+                    <span className="text-muted-foreground"> - {Math.max(0, (p.planned_percent || 0) - p.construction_percent).toFixed(1)}%</span>
+                  </div>
+                ))}
             </div>
           </div>
 
@@ -347,7 +500,7 @@ export default function ExecutiveOverview() {
                 <AlertCircle className="w-5 h-5 text-kpi-negative" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{openComplaints}</p>
+                <p className="text-2xl font-bold">{data.kpis.active_complaints}</p>
                 <p className="text-sm text-muted-foreground">Open Complaints</p>
               </div>
             </div>
@@ -359,7 +512,7 @@ export default function ExecutiveOverview() {
                 <AlertTriangle className="w-5 h-5 text-kpi-negative" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{criticalCompliance}</p>
+                <p className="text-2xl font-bold">{data.kpis.compliance_alerts}</p>
                 <p className="text-sm text-muted-foreground">Compliance Alerts</p>
               </div>
             </div>
@@ -504,8 +657,22 @@ export default function ExecutiveOverview() {
       </DrilldownModal>
 
       {/* Project Details Modal */}
-      <DrilldownModal open={projectModalOpen} onClose={() => setProjectModalOpen(false)} title={`${selectedProject?.name || ''} - Project Details`} size="lg">
-        {selectedProject && (
+      <DrilldownModal 
+        open={projectModalOpen} 
+        onClose={() => {
+          setProjectModalOpen(false);
+          setSelectedProjectDetail(null);
+        }} 
+        title={`${selectedProjectDetail?.project.name || 'Project'} - Project Details`} 
+        size="lg"
+      >
+        {projectDetailLoading ? (
+          <div className="space-y-4">
+            <Skeleton className="h-8" />
+            <Skeleton className="h-32" />
+            <Skeleton className="h-32" />
+          </div>
+        ) : selectedProjectDetail ? (
           <div className="space-y-6">
             <div className="grid grid-cols-2 gap-6">
               <div>
@@ -513,19 +680,27 @@ export default function ExecutiveOverview() {
                 <div className="space-y-3">
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Location</span>
-                    <span className="font-medium">{selectedProject.location}</span>
+                    <span className="font-medium">{selectedProjectDetail.project.location}</span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Start Date</span>
-                    <span className="font-medium">{selectedProject.startDate}</span>
+                    <span className="font-medium">
+                      {selectedProjectDetail.project.planned_start_date 
+                        ? new Date(selectedProjectDetail.project.planned_start_date).toLocaleDateString()
+                        : 'N/A'}
+                    </span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Expected Completion</span>
-                    <span className="font-medium">{selectedProject.expectedCompletion}</span>
+                    <span className="font-medium">
+                      {selectedProjectDetail.project.expected_completion_date
+                        ? new Date(selectedProjectDetail.project.expected_completion_date).toLocaleDateString()
+                        : 'N/A'}
+                    </span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Status</span>
-                    <StatusBadge status={selectedProject.status} />
+                    <StatusBadge status={selectedProjectDetail.project.status} />
                   </div>
                 </div>
               </div>
@@ -534,37 +709,45 @@ export default function ExecutiveOverview() {
                 <div className="space-y-3">
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Total Units</span>
-                    <span className="font-medium">{selectedProject.totalUnits}</span>
+                    <span className="font-medium">{selectedProjectDetail.kpi.total_units}</span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Sold</span>
-                    <span className="font-medium text-kpi-positive">{selectedProject.soldUnits}</span>
+                    <span className="font-medium text-kpi-positive">{selectedProjectDetail.kpi.units_sold}</span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Booked</span>
-                    <span className="font-medium text-kpi-warning">{selectedProject.bookedUnits}</span>
+                    <span className="font-medium text-kpi-warning">{selectedProjectDetail.kpi.units_booked}</span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-border">
                     <span className="text-muted-foreground">Blocked</span>
-                    <span className="font-medium">{selectedProject.blockedUnits}</span>
+                    <span className="font-medium">{selectedProjectDetail.kpi.units_blocked}</span>
                   </div>
                 </div>
               </div>
             </div>
             <div>
               <h4 className="font-semibold mb-4">Construction Progress</h4>
-              <ProgressBar value={selectedProject.constructionProgress} plannedValue={selectedProject.plannedProgress} size="lg" />
+              <ProgressBar 
+                value={selectedProjectDetail.kpi.construction_percent} 
+                plannedValue={selectedProjectDetail.kpi.planned_percent || undefined} 
+                size="lg" 
+              />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="p-4 rounded-lg bg-chart-1/10">
                 <p className="text-sm text-muted-foreground mb-1">Revenue Booked</p>
-                <p className="text-2xl font-bold">{formatCurrency(selectedProject.revenueBooked)}</p>
+                <p className="text-2xl font-bold">{formatCurrency(selectedProjectDetail.kpi.revenue_booked)}</p>
               </div>
               <div className="p-4 rounded-lg bg-chart-2/10">
                 <p className="text-sm text-muted-foreground mb-1">Revenue Collected</p>
-                <p className="text-2xl font-bold">{formatCurrency(selectedProject.revenueCollected)}</p>
+                <p className="text-2xl font-bold">{formatCurrency(selectedProjectDetail.kpi.revenue_collected)}</p>
               </div>
             </div>
+          </div>
+        ) : (
+          <div className="text-center py-8 text-muted-foreground">
+            No project details available
           </div>
         )}
       </DrilldownModal>

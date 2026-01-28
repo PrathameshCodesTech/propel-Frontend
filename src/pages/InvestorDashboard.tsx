@@ -1,12 +1,23 @@
+import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { ProgressBar } from '@/components/dashboard/ProgressBar';
-import { projects, getPortfolioSummary, formatCurrency, financialData } from '@/data/mockData';
-import { Presentation, TrendingUp, Target, Calendar, DollarSign, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { formatCurrency } from '@/data/mockData';
+import { fetchInvestorDashboard } from '@/lib/api';
+import type { InvestorDashboardResponse } from '@/types/api';
 import {
-  AreaChart,
-  Area,
+  Presentation,
+  TrendingUp,
+  Target,
+  Calendar,
+  DollarSign,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
+import {
   XAxis,
   YAxis,
   CartesianGrid,
@@ -18,40 +29,103 @@ import {
 } from 'recharts';
 
 export default function InvestorDashboard() {
-  const summary = getPortfolioSummary();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<InvestorDashboardResponse | null>(null);
 
-  // ROI & IRR calculations (simulated)
-  const investorMetrics = {
-    portfolioValue: 2850000000,
-    totalInvestment: 1200000000,
-    currentROI: 137.5,
-    projectedIRR: 22.8,
-    revenueRealization: 68.5,
-    completionConfidence: 85,
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const resp = await fetchInvestorDashboard();
+      setData(resp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load investor dashboard data');
+      console.error('Error fetching investor dashboard:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Quarterly performance
-  const quarterlyData = [
-    { quarter: 'Q1 2024', revenue: 426, target: 400, realization: 312 },
-    { quarter: 'Q2 2024', revenue: 478, target: 450, realization: 358 },
-    { quarter: 'Q3 2024', revenue: 488, target: 480, realization: 382 },
-    { quarter: 'Q4 2024', revenue: 580, target: 520, realization: 436 },
-  ];
+  const investorMetrics = data?.investor_metrics;
 
-  // Revenue realization timeline
-  const realizationTimeline = [
-    { year: '2024', projected: 1288, realized: 788 },
-    { year: '2025', projected: 1450, realized: 0 },
-    { year: '2026', projected: 680, realized: 0 },
-  ];
+  // Charts are labeled in ₹ Cr, so convert rupees -> crores (1 Cr = 10,000,000)
+  const quarterlyData =
+    data?.quarterly_performance.map((q) => ({
+      quarter: q.quarter,
+      revenue: q.revenue / 10000000,
+      target: q.target / 10000000,
+      realization: q.realization / 10000000,
+    })) || [];
 
-  // Risk summary
-  const riskSummary = [
-    { category: 'Construction Delays', level: 'Medium', projects: 2, impact: '₹15 Cr potential cost overrun' },
-    { category: 'Market Risk', level: 'Low', projects: 0, impact: 'Stable demand across locations' },
-    { category: 'Regulatory', level: 'Medium', projects: 1, impact: 'CRZ clearance pending - Coastal Paradise' },
-    { category: 'Financial', level: 'Low', projects: 0, impact: 'Healthy cash position' },
-  ];
+  const realizationTimeline =
+    data?.realization_timeline.map((y) => ({
+      year: y.year,
+      projected: y.projected / 10000000,
+      realized: y.realized / 10000000,
+    })) || [];
+
+  const riskSummary = data?.risk_summary || [];
+  const highlights = data?.highlights || [];
+
+  const getHighlightClasses = (type: string) => {
+    switch (type) {
+      case 'positive':
+        return 'bg-kpi-positive/10 border border-kpi-positive/20';
+      case 'warning':
+        return 'bg-kpi-warning/10 border border-kpi-warning/20';
+      default:
+        return 'bg-chart-4/10 border border-chart-4/20';
+    }
+  };
+
+  const getHighlightTitleClasses = (type: string) => {
+    switch (type) {
+      case 'positive':
+        return 'text-kpi-positive';
+      case 'warning':
+        return 'text-kpi-warning';
+      default:
+        return 'text-chart-4';
+    }
+  };
+
+  if (loading) {
+    return (
+      <DashboardLayout currentPage="Board & Investor View">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-primary" />
+            <p className="text-muted-foreground">Loading investor dashboard data...</p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Board & Investor View">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <AlertCircle className="w-8 h-8 mx-auto mb-4 text-destructive" />
+            <h3 className="text-lg font-semibold mb-2">Failed to Load Data</h3>
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <button
+              onClick={loadData}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout currentPage="Board & Investor View">
@@ -60,8 +134,12 @@ export default function InvestorDashboard() {
         <div className="bg-gradient-to-r from-primary to-primary/80 rounded-xl p-6 text-primary-foreground">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-2xl font-bold mb-1">Horizon Developers - Investor Dashboard</h2>
-              <p className="opacity-90">Portfolio Performance Summary | Q4 2024</p>
+              <h2 className="text-2xl font-bold mb-1">
+                {data?.organization_name || 'Organization'} - Investor Dashboard
+              </h2>
+              <p className="opacity-90">
+                Portfolio Performance Summary | {data?.quarter_label || ''}
+              </p>
             </div>
             <div className="flex items-center gap-2 bg-primary-foreground/20 px-4 py-2 rounded-lg">
               <Presentation className="w-5 h-5" />
@@ -74,38 +152,37 @@ export default function InvestorDashboard() {
         <div className="grid grid-cols-6 gap-4">
           <KPICard
             title="Portfolio Value"
-            value={formatCurrency(investorMetrics.portfolioValue)}
+            value={formatCurrency(investorMetrics?.portfolio_value || 0)}
             icon={DollarSign}
             size="sm"
           />
           <KPICard
             title="Total Investment"
-            value={formatCurrency(investorMetrics.totalInvestment)}
+            value={formatCurrency(investorMetrics?.total_investment || 0)}
             icon={Target}
             size="sm"
           />
           <KPICard
             title="Current ROI"
-            value={`${investorMetrics.currentROI}%`}
+            value={`${investorMetrics?.current_roi ?? 0}%`}
             icon={TrendingUp}
-            trend={12.5}
             size="sm"
           />
           <KPICard
             title="Projected IRR"
-            value={`${investorMetrics.projectedIRR}%`}
+            value={investorMetrics?.projected_irr !== null && investorMetrics?.projected_irr !== undefined ? `${investorMetrics.projected_irr}%` : 'N/A'}
             icon={TrendingUp}
             size="sm"
           />
           <KPICard
             title="Revenue Realization"
-            value={`${investorMetrics.revenueRealization}%`}
+            value={`${investorMetrics?.revenue_realization ?? 0}%`}
             icon={CheckCircle2}
             size="sm"
           />
           <KPICard
             title="Completion Confidence"
-            value={`${investorMetrics.completionConfidence}%`}
+            value={`${investorMetrics?.completion_confidence ?? 0}%`}
             icon={Calendar}
             size="sm"
           />
@@ -150,7 +227,7 @@ export default function InvestorDashboard() {
                 <div key={item.year} className="p-3 rounded-lg bg-muted/30">
                   <div className="flex justify-between mb-2">
                     <span className="font-medium">{item.year}</span>
-                    <span className="text-muted-foreground">₹{item.projected} Cr projected</span>
+                    <span className="text-muted-foreground">₹{item.projected.toFixed(0)} Cr projected</span>
                   </div>
                   <ProgressBar
                     value={item.realized}
@@ -159,8 +236,10 @@ export default function InvestorDashboard() {
                     size="md"
                   />
                   <div className="flex justify-between mt-1 text-sm">
-                    <span className="text-kpi-positive">₹{item.realized} Cr realized</span>
-                    <span className="text-muted-foreground">{((item.realized / item.projected) * 100).toFixed(0)}%</span>
+                    <span className="text-kpi-positive">₹{item.realized.toFixed(0)} Cr realized</span>
+                    <span className="text-muted-foreground">
+                      {item.projected > 0 ? ((item.realized / item.projected) * 100).toFixed(0) : '0'}%
+                    </span>
                   </div>
                 </div>
               ))}
@@ -190,28 +269,33 @@ export default function InvestorDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {projects.map((project) => {
-                  const margin = ((project.revenueBooked - project.costIncurred) / project.revenueBooked * 100).toFixed(1);
+                {(data?.projects || []).map((project) => {
+                  const margin =
+                    project.margin_percent && project.margin_percent > 0
+                      ? project.margin_percent
+                      : project.revenue_booked > 0
+                        ? ((project.revenue_booked - project.cost_incurred) / project.revenue_booked) * 100
+                        : 0;
                   return (
-                    <tr key={project.id}>
+                    <tr key={project.project_id}>
                       <td className="font-medium">{project.name}</td>
                       <td className="text-muted-foreground">{project.location}</td>
                       <td>
-                        <span className="font-medium">{project.soldUnits}</span>
-                        <span className="text-muted-foreground">/{project.totalUnits}</span>
+                        <span className="font-medium">{project.units_sold}</span>
+                        <span className="text-muted-foreground">/{project.total_units}</span>
                       </td>
                       <td>
                         <div className="flex items-center gap-2">
-                          <ProgressBar value={project.constructionProgress} showLabel={false} size="sm" className="w-16" />
-                          <span className="text-sm">{project.constructionProgress}%</span>
+                          <ProgressBar value={project.construction_percent} showLabel={false} size="sm" className="w-16" />
+                          <span className="text-sm">{project.construction_percent}%</span>
                         </div>
                       </td>
-                      <td className="font-medium">{formatCurrency(project.revenueBooked)}</td>
-                      <td>{formatCurrency(project.revenueCollected)}</td>
+                      <td className="font-medium">{formatCurrency(project.revenue_booked)}</td>
+                      <td>{formatCurrency(project.revenue_collected)}</td>
                       <td className={Number(margin) > 30 ? 'text-kpi-positive font-medium' : 'text-kpi-warning'}>
-                        {margin}%
+                        {margin.toFixed(1)}%
                       </td>
-                      <td className="text-muted-foreground">{project.expectedCompletion}</td>
+                      <td className="text-muted-foreground">{project.expected_completion_date || '—'}</td>
                       <td><StatusBadge status={project.status} size="sm" /></td>
                     </tr>
                   );
@@ -256,22 +340,12 @@ export default function InvestorDashboard() {
               Key Highlights
             </h3>
             <div className="space-y-3">
-              <div className="p-3 rounded-lg bg-kpi-positive/10 border border-kpi-positive/20">
-                <p className="font-medium text-kpi-positive">Strong Sales Momentum</p>
-                <p className="text-sm text-muted-foreground">863 units sold across portfolio, 18% above target</p>
-              </div>
-              <div className="p-3 rounded-lg bg-kpi-positive/10 border border-kpi-positive/20">
-                <p className="font-medium text-kpi-positive">Healthy Cash Position</p>
-                <p className="text-sm text-muted-foreground">Positive net cashflow for 8 consecutive months</p>
-              </div>
-              <div className="p-3 rounded-lg bg-kpi-warning/10 border border-kpi-warning/20">
-                <p className="font-medium text-kpi-warning">Construction Attention Needed</p>
-                <p className="text-sm text-muted-foreground">Urban Oasis project 7% behind schedule</p>
-              </div>
-              <div className="p-3 rounded-lg bg-chart-4/10 border border-chart-4/20">
-                <p className="font-medium text-chart-4">Green Valley Near Completion</p>
-                <p className="text-sm text-muted-foreground">92% complete, OC expected by Q1 2025</p>
-              </div>
+              {highlights.map((h, idx) => (
+                <div key={idx} className={`p-3 rounded-lg ${getHighlightClasses(h.type)}`}>
+                  <p className={`font-medium ${getHighlightTitleClasses(h.type)}`}>{h.title}</p>
+                  <p className="text-sm text-muted-foreground">{h.description}</p>
+                </div>
+              ))}
             </div>
           </div>
         </div>

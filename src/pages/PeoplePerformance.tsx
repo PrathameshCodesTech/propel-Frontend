@@ -1,9 +1,11 @@
+import { useQuery } from '@tanstack/react-query';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { ProgressBar } from '@/components/dashboard/ProgressBar';
-import { employees, projects } from '@/data/mockData';
-import { Users, Target, Award, AlertTriangle, TrendingUp, UserMinus } from 'lucide-react';
+import { fetchPeoplePerformance } from '@/lib/api';
+import type { PeoplePerformanceResponse } from '@/types/api';
+import { Users, Target, Award, AlertTriangle, UserMinus, Loader2 } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -12,54 +14,48 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  Radar,
-  Legend,
 } from 'recharts';
 
 export default function PeoplePerformance() {
-  // Department summary
-  const departments = [...new Set(employees.map(e => e.department))];
-  const departmentStats = departments.map(dept => {
-    const deptEmployees = employees.filter(e => e.department === dept);
-    const avgAchievement = deptEmployees.reduce((sum, e) => sum + (e.achieved / e.target) * 100, 0) / deptEmployees.length;
-    return {
-      name: dept,
-      employees: deptEmployees.length,
-      avgAchievement: avgAchievement.toFixed(0),
-    };
+  // Fetch people performance data
+  const { data, isLoading, error } = useQuery<PeoplePerformanceResponse>({
+    queryKey: ['peoplePerformance'],
+    queryFn: fetchPeoplePerformance,
   });
 
-  // Sales team performance radar
-  const salesPerformance = employees
-    .filter(e => e.department === 'Sales')
-    .map(e => ({
-      name: e.name.split(' ')[0],
-      achievement: (e.achieved / e.target) * 100,
-      target: 100,
-    }));
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="People & Performance">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading people performance data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Hiring gaps
-  const hiringGaps = [
-    { role: 'Site Engineer', project: 'Urban Oasis', required: 3, current: 1, impact: 'High' },
-    { role: 'Sales Executive', project: 'Coastal Paradise', required: 4, current: 2, impact: 'Medium' },
-    { role: 'Project Manager', project: 'Sunrise Towers', required: 2, current: 1, impact: 'High' },
-    { role: 'Quality Supervisor', project: 'Skyline Heights', required: 2, current: 1, impact: 'Medium' },
-  ];
+  if (error || !data) {
+    return (
+      <DashboardLayout currentPage="People & Performance">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load people performance data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Please restart the backend server'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Critical attrition tracking
-  const attritionRisk = [
-    { name: 'Arjun Verma', role: 'Senior Sales Manager', department: 'Sales', risk: 'Low', reason: 'Market competitive' },
-    { name: 'Kavitha Rao', role: 'Project Manager', department: 'Construction', risk: 'Medium', reason: 'Work pressure' },
-    { name: 'Deepa Iyer', role: 'Finance Manager', department: 'Finance', risk: 'Low', reason: 'Stable' },
-  ];
-
-  const totalEmployees = employees.length;
-  const avgAchievement = employees.reduce((sum, e) => sum + (e.achieved / e.target) * 100, 0) / employees.length;
-  const topPerformers = employees.filter(e => (e.achieved / e.target) >= 1).length;
+  const {
+    kpis,
+    department_stats,
+    sales_performance,
+    hiring_gaps,
+    attrition_risk,
+  } = data;
 
   return (
     <DashboardLayout currentPage="People & Performance">
@@ -68,33 +64,33 @@ export default function PeoplePerformance() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Total Employees"
-            value={totalEmployees.toString()}
+            value={kpis.total_employees.toString()}
             icon={Users}
-            trend={5.2}
+            trend={kpis.total_employees_trend ?? undefined}
             trendLabel="vs LY"
           />
           <KPICard
             title="Avg Achievement"
-            value={`${avgAchievement.toFixed(0)}%`}
+            value={`${kpis.avg_achievement}%`}
             icon={Target}
-            trend={8.5}
+            trend={kpis.avg_achievement_trend ?? undefined}
             trendLabel="vs LQ"
           />
           <KPICard
             title="Top Performers"
-            value={topPerformers.toString()}
+            value={kpis.top_performers.toString()}
             icon={Award}
             subtitle="100%+ achievement"
           />
           <KPICard
             title="Hiring Gaps"
-            value="8"
+            value={kpis.hiring_gaps.toString()}
             icon={UserMinus}
             subtitle="Impacting delivery"
           />
           <KPICard
             title="Attrition Risk"
-            value="2"
+            value={kpis.attrition_risk.toString()}
             icon={AlertTriangle}
             subtitle="Medium/High risk"
           />
@@ -108,7 +104,7 @@ export default function PeoplePerformance() {
               Department-wise Achievement
             </h3>
             <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={departmentStats}>
+              <BarChart data={department_stats}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -119,9 +115,14 @@ export default function PeoplePerformance() {
                     borderRadius: '8px',
                   }}
                 />
-                <Bar dataKey="avgAchievement" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} name="Avg Achievement %" />
+                <Bar dataKey="avg_achievement" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} name="Avg Achievement %" />
               </BarChart>
             </ResponsiveContainer>
+            {department_stats.length === 0 && (
+              <div className="text-center py-8 text-muted-foreground">
+                No department data available
+              </div>
+            )}
           </div>
 
           {/* Department Summary Cards */}
@@ -131,20 +132,25 @@ export default function PeoplePerformance() {
               Department Summary
             </h3>
             <div className="space-y-4">
-              {departmentStats.map((dept) => (
+              {department_stats.map((dept) => (
                 <div key={dept.name} className="p-3 rounded-lg bg-muted/30">
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-medium">{dept.name}</span>
                     <span className="text-sm text-muted-foreground">{dept.employees} employees</span>
                   </div>
                   <ProgressBar
-                    value={Number(dept.avgAchievement)}
+                    value={dept.avg_achievement}
                     showLabel
                     size="sm"
-                    color={Number(dept.avgAchievement) >= 100 ? 'success' : Number(dept.avgAchievement) >= 80 ? 'warning' : 'danger'}
+                    color={dept.avg_achievement >= 100 ? 'success' : dept.avg_achievement >= 80 ? 'warning' : 'danger'}
                   />
                 </div>
               ))}
+              {department_stats.length === 0 && (
+                <div className="text-center py-4 text-muted-foreground">
+                  No department data available
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -170,34 +176,38 @@ export default function PeoplePerformance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {employees.filter(e => e.department === 'Sales').map((emp) => {
-                    const achievement = (emp.achieved / emp.target) * 100;
-                    return (
-                      <tr key={emp.id}>
-                        <td className="font-medium">{emp.name}</td>
-                        <td className="text-muted-foreground text-sm">{emp.role}</td>
-                        <td>₹{(emp.target / 10000000).toFixed(1)} Cr</td>
-                        <td className="font-medium">₹{(emp.achieved / 10000000).toFixed(1)} Cr</td>
-                        <td>
-                          <div className="flex items-center gap-2">
-                            <div className="w-16 h-2 bg-muted rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${achievement >= 100 ? 'bg-kpi-positive' : achievement >= 80 ? 'bg-kpi-warning' : 'bg-kpi-negative'}`}
-                                style={{ width: `${Math.min(achievement, 100)}%` }}
-                              />
-                            </div>
-                            <span className="text-sm">{achievement.toFixed(0)}%</span>
+                  {sales_performance.map((emp) => (
+                    <tr key={emp.id}>
+                      <td className="font-medium">{emp.name}</td>
+                      <td className="text-muted-foreground text-sm">{emp.role}</td>
+                      <td>₹{(emp.target / 10000000).toFixed(1)} Cr</td>
+                      <td className="font-medium">₹{(emp.achieved / 10000000).toFixed(1)} Cr</td>
+                      <td>
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${emp.achievement >= 100 ? 'bg-kpi-positive' : emp.achievement >= 80 ? 'bg-kpi-warning' : 'bg-kpi-negative'}`}
+                              style={{ width: `${Math.min(emp.achievement, 100)}%` }}
+                            />
                           </div>
-                        </td>
-                        <td>
-                          <StatusBadge 
-                            status={achievement >= 100 ? 'On Track' : achievement >= 80 ? 'At Risk' : 'Delayed'} 
-                            size="sm" 
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
+                          <span className="text-sm">{emp.achievement}%</span>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge
+                          status={emp.achievement >= 100 ? 'On Track' : emp.achievement >= 80 ? 'At Risk' : 'Delayed'}
+                          size="sm"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                  {sales_performance.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="text-center py-4 text-muted-foreground">
+                        No sales performance data available
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -222,21 +232,28 @@ export default function PeoplePerformance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {hiringGaps.map((gap, index) => (
+                  {hiring_gaps.map((gap, index) => (
                     <tr key={index}>
                       <td className="font-medium">{gap.role}</td>
                       <td className="text-muted-foreground">{gap.project}</td>
                       <td>{gap.required}</td>
                       <td>{gap.current}</td>
-                      <td className="text-kpi-negative font-bold">{gap.required - gap.current}</td>
+                      <td className="text-kpi-negative font-bold">{gap.gap}</td>
                       <td>
-                        <StatusBadge 
-                          status={gap.impact === 'High' ? 'Delayed' : 'At Risk'} 
-                          size="sm" 
+                        <StatusBadge
+                          status={gap.impact === 'High' || gap.impact === 'Critical' ? 'Delayed' : 'At Risk'}
+                          size="sm"
                         />
                       </td>
                     </tr>
                   ))}
+                  {hiring_gaps.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="text-center py-4 text-muted-foreground">
+                        No hiring gaps
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -262,15 +279,15 @@ export default function PeoplePerformance() {
                 </tr>
               </thead>
               <tbody>
-                {attritionRisk.map((emp, index) => (
+                {attrition_risk.map((emp, index) => (
                   <tr key={index}>
                     <td className="font-medium">{emp.name}</td>
                     <td>{emp.role}</td>
                     <td className="text-muted-foreground">{emp.department}</td>
                     <td>
-                      <StatusBadge 
-                        status={emp.risk === 'Low' ? 'On Track' : emp.risk === 'Medium' ? 'At Risk' : 'Delayed'} 
-                        size="sm" 
+                      <StatusBadge
+                        status={emp.risk === 'Low' ? 'On Track' : emp.risk === 'Medium' ? 'At Risk' : 'Delayed'}
+                        size="sm"
                       />
                     </td>
                     <td className="text-muted-foreground">{emp.reason}</td>
@@ -281,6 +298,13 @@ export default function PeoplePerformance() {
                     </td>
                   </tr>
                 ))}
+                {attrition_risk.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="text-center py-4 text-muted-foreground">
+                      No attrition risk data available
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

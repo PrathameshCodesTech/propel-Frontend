@@ -1,14 +1,15 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import { DrilldownModal } from '@/components/dashboard/DrilldownModal';
 import { CashFlowForecast } from '@/components/dashboard/CashFlowForecast';
-import { financialData, projects, formatCurrency } from '@/data/mockData';
-import { Wallet, TrendingUp, TrendingDown, AlertTriangle, IndianRupee, Clock, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { formatCurrency } from '@/data/mockData';
+import { fetchFinance } from '@/lib/api';
+import type { FinanceCashflowResponse } from '@/types/api';
+import { Wallet, TrendingUp, TrendingDown, AlertTriangle, IndianRupee, Clock, ArrowUpRight, ArrowDownRight, Loader2 } from 'lucide-react';
 import {
-  AreaChart,
-  Area,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -25,70 +26,82 @@ export default function FinanceCashflow() {
   const [receivablesModalOpen, setReceivablesModalOpen] = useState(false);
   const [payablesModalOpen, setPayablesModalOpen] = useState(false);
 
-  const latestMonth = financialData[financialData.length - 1];
-  
-  // Calculate receivables aging
-  const receivablesAging = [
-    { category: '0-30 days', amount: 125000000, customers: 45 },
-    { category: '31-60 days', amount: 185000000, customers: 62 },
-    { category: '61-90 days', amount: 142000000, customers: 38 },
-    { category: '90+ days', amount: 238000000, customers: 55 },
-  ];
+  // Fetch finance data
+  const { data, isLoading, error } = useQuery<FinanceCashflowResponse>({
+    queryKey: ['finance'],
+    queryFn: fetchFinance,
+  });
 
-  // Detailed receivables for drilldown
-  const receivablesDetails = [
-    { customer: 'Rajesh Sharma', project: 'Skyline Heights', amount: 4500000, daysOverdue: 95, priority: 'High' },
-    { customer: 'Priya Patel', project: 'Urban Oasis', amount: 3800000, daysOverdue: 82, priority: 'High' },
-    { customer: 'Amit Gupta', project: 'Green Valley', amount: 2900000, daysOverdue: 75, priority: 'Medium' },
-    { customer: 'Sunita Kumar', project: 'Skyline Heights', amount: 5200000, daysOverdue: 68, priority: 'Medium' },
-    { customer: 'Vikram Singh', project: 'Coastal Paradise', amount: 3100000, daysOverdue: 55, priority: 'Medium' },
-    { customer: 'Neha Reddy', project: 'Sunrise Towers', amount: 2400000, daysOverdue: 45, priority: 'Low' },
-  ];
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="Finance & Cashflow">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading finance data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Payables aging
-  const payablesAging = [
-    { category: 'Due Now', amount: 28000000, vendors: 8 },
-    { category: '0-30 days', amount: 45000000, vendors: 15 },
-    { category: '31-60 days', amount: 32000000, vendors: 12 },
-    { category: '60+ days', amount: 15000000, vendors: 5 },
-  ];
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Finance & Cashflow">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load finance data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Unknown error'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Detailed payables for drilldown
-  const payablesDetails = [
-    { vendor: 'SteelCore Structures', category: 'Construction', amount: 8500000, dueDate: '2024-12-15', status: 'Due Now' },
-    { vendor: 'ElectraTech Systems', category: 'MEP', amount: 6200000, dueDate: '2024-12-20', status: 'Due Now' },
-    { vendor: 'BuildMax Construction', category: 'Construction', amount: 4800000, dueDate: '2025-01-05', status: '0-30 days' },
-    { vendor: 'PremiumFinish Interiors', category: 'Finishing', amount: 5500000, dueDate: '2025-01-15', status: '0-30 days' },
-    { vendor: 'LandscapePro', category: 'Landscaping', amount: 3200000, dueDate: '2025-01-25', status: '0-30 days' },
-  ];
+  const {
+    kpis,
+    receivables_aging,
+    receivables_details,
+    payables_aging,
+    payables_details,
+    monthly_cashflow,
+    forecast,
+    forecast_summary,
+    project_pnl,
+    budget_vs_actual,
+    margin_alerts,
+  } = data!;
 
-  // Project-wise P&L
-  const projectPnL = projects.map(p => ({
-    name: p.name.split(' ')[0],
-    revenue: p.revenueBooked / 10000000,
-    cost: p.costIncurred / 10000000,
-    margin: ((p.revenueBooked - p.costIncurred) / p.revenueBooked * 100).toFixed(1),
-    status: p.revenueBooked > p.costIncurred * 1.3 ? 'Healthy' : p.revenueBooked > p.costIncurred ? 'At Risk' : 'Loss',
-  }));
-
-  // Budget vs Actual
-  const budgetVsActual = projects.map(p => ({
-    name: p.name.split(' ')[0],
-    budget: p.budgetTotal / 10000000,
-    actual: p.costIncurred / 10000000,
-    variance: ((p.costIncurred - p.budgetTotal) / p.budgetTotal * 100).toFixed(1),
-  }));
-
-  // Monthly cashflow
-  const cashflowData = financialData.map(d => ({
+  // Transform monthly cashflow for chart
+  const cashflowData = monthly_cashflow.map(d => ({
     month: d.month.split(' ')[0],
-    inflow: d.cashInflow / 10000000,
-    outflow: d.cashOutflow / 10000000,
-    net: (d.cashInflow - d.cashOutflow) / 10000000,
+    inflow: d.inflow / 10000000,
+    outflow: d.outflow / 10000000,
+    net: d.net / 10000000,
   }));
 
-  const totalReceivables = receivablesAging.reduce((sum, r) => sum + r.amount, 0);
-  const totalPayables = payablesAging.reduce((sum, p) => sum + p.amount, 0);
+  // Transform project P&L for display
+  const projectPnLDisplay = project_pnl.map(p => ({
+    name: p.name,
+    fullName: p.full_name,
+    revenue: p.revenue / 10000000,
+    cost: p.cost / 10000000,
+    margin: p.margin.toFixed(1),
+    status: p.status,
+  }));
+
+  // Transform budget vs actual for chart
+  const budgetVsActualDisplay = budget_vs_actual.map(p => ({
+    name: p.name,
+    fullName: p.full_name,
+    budget: p.budget / 10000000,
+    actual: p.actual / 10000000,
+    variance: p.variance.toFixed(1),
+  }));
+
+  const totalReceivables = receivables_aging.reduce((sum, r) => sum + r.amount, 0);
+  const totalPayables = payables_aging.reduce((sum, p) => sum + p.amount, 0);
+  const overdue90Amount = receivables_aging.find(r => r.category === '90+ days')?.amount || 0;
 
   return (
     <DashboardLayout currentPage="Finance & Cashflow">
@@ -97,35 +110,35 @@ export default function FinanceCashflow() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Revenue Booked (YTD)"
-            value={formatCurrency(projects.reduce((sum, p) => sum + p.revenueBooked, 0))}
+            value={formatCurrency(kpis.revenue_booked_ytd)}
             icon={TrendingUp}
-            trend={18.5}
+            trend={kpis.revenue_booked_trend}
             trendLabel="vs LY"
           />
           <KPICard
             title="Revenue Collected"
-            value={formatCurrency(projects.reduce((sum, p) => sum + p.revenueCollected, 0))}
+            value={formatCurrency(kpis.revenue_collected_ytd)}
             icon={IndianRupee}
-            trend={15.2}
+            trend={kpis.revenue_collected_trend}
             trendLabel="vs LY"
           />
           <KPICard
             title="Customer Receivables"
-            value={formatCurrency(totalReceivables)}
+            value={formatCurrency(kpis.total_receivables)}
             icon={Clock}
-            subtitle={`${((receivablesAging[3].amount / totalReceivables) * 100).toFixed(0)}% overdue 90+`}
+            subtitle={`${kpis.overdue_90_percent.toFixed(0)}% overdue 90+`}
           />
           <KPICard
             title="Vendor Payables"
-            value={formatCurrency(totalPayables)}
+            value={formatCurrency(kpis.total_payables)}
             icon={Wallet}
             subtitle="Due within 60 days"
           />
           <KPICard
             title="Net Cashflow (MTD)"
-            value={formatCurrency(latestMonth.cashInflow - latestMonth.cashOutflow)}
-            icon={latestMonth.cashInflow > latestMonth.cashOutflow ? ArrowUpRight : ArrowDownRight}
-            trend={latestMonth.cashInflow > latestMonth.cashOutflow ? 8.5 : -8.5}
+            value={formatCurrency(kpis.net_cashflow_mtd)}
+            icon={kpis.is_positive_cashflow ? ArrowUpRight : ArrowDownRight}
+            trend={kpis.cashflow_trend}
           />
         </div>
 
@@ -150,12 +163,15 @@ export default function FinanceCashflow() {
         </div>
 
         {/* 6-Month Cash Flow Forecast */}
-        <CashFlowForecast />
+        <CashFlowForecast
+          forecast={forecast}
+          summary={forecast_summary}
+        />
 
         {/* Receivables & Payables */}
         <div className="grid grid-cols-2 gap-6">
           {/* Receivables Aging */}
-          <div 
+          <div
             className="dashboard-section cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all"
             onClick={() => setReceivablesModalOpen(true)}
           >
@@ -165,7 +181,7 @@ export default function FinanceCashflow() {
               <span className="ml-2 text-xs text-muted-foreground">Click for details</span>
             </h3>
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={receivablesAging}>
+              <BarChart data={receivables_aging}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="category" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v) => `${v / 10000000}`} />
@@ -174,12 +190,12 @@ export default function FinanceCashflow() {
               </BarChart>
             </ResponsiveContainer>
             <div className="mt-2 p-3 bg-kpi-warning/10 rounded-lg">
-              <p className="text-sm text-kpi-warning font-medium">⚠️ ₹23.8 Cr overdue beyond 90 days - prioritize collections</p>
+              <p className="text-sm text-kpi-warning font-medium">⚠️ {formatCurrency(overdue90Amount)} overdue beyond 90 days - prioritize collections</p>
             </div>
           </div>
 
           {/* Payables Aging */}
-          <div 
+          <div
             className="dashboard-section cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all"
             onClick={() => setPayablesModalOpen(true)}
           >
@@ -189,7 +205,7 @@ export default function FinanceCashflow() {
               <span className="ml-2 text-xs text-muted-foreground">Click for details</span>
             </h3>
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={payablesAging}>
+              <BarChart data={payables_aging}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="category" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v) => `${v / 10000000}`} />
@@ -198,7 +214,7 @@ export default function FinanceCashflow() {
               </BarChart>
             </ResponsiveContainer>
             <div className="mt-2 p-3 bg-kpi-negative/10 rounded-lg">
-              <p className="text-sm text-kpi-negative font-medium">🔴 ₹2.8 Cr due immediately - review payment schedule</p>
+              <p className="text-sm text-kpi-negative font-medium">🔴 {formatCurrency(payables_aging.find(p => p.category === 'Due Now')?.amount || 0)} due immediately - review payment schedule</p>
             </div>
           </div>
         </div>
@@ -222,9 +238,9 @@ export default function FinanceCashflow() {
                   </tr>
                 </thead>
                 <tbody>
-                  {projectPnL.map((p) => (
+                  {projectPnLDisplay.map((p) => (
                     <tr key={p.name}>
-                      <td className="font-medium">{p.name}</td>
+                      <td className="font-medium" title={p.fullName}>{p.name}</td>
                       <td className="text-kpi-positive">{p.revenue.toFixed(1)}</td>
                       <td>{p.cost.toFixed(1)}</td>
                       <td className={Number(p.margin) > 30 ? 'text-kpi-positive font-medium' : Number(p.margin) > 15 ? 'text-kpi-warning' : 'text-kpi-negative'}>
@@ -233,6 +249,13 @@ export default function FinanceCashflow() {
                       <td><StatusBadge status={p.status === 'Healthy' ? 'On Track' : p.status} size="sm" /></td>
                     </tr>
                   ))}
+                  {projectPnLDisplay.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="text-center text-muted-foreground py-4">
+                        No project P&L data available
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -244,7 +267,7 @@ export default function FinanceCashflow() {
               Budget vs Actual Cost (₹ Cr)
             </h3>
             <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={budgetVsActual}>
+              <BarChart data={budgetVsActualDisplay}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -264,21 +287,32 @@ export default function FinanceCashflow() {
             Margin Leakage Alerts
           </h3>
           <div className="grid grid-cols-3 gap-4">
-            <div className="p-4 rounded-lg bg-kpi-negative/10 border border-kpi-negative/20">
-              <h4 className="font-medium text-kpi-negative mb-2">Cost Overrun</h4>
-              <p className="text-2xl font-bold mb-1">₹12.4 Cr</p>
-              <p className="text-sm text-muted-foreground">Urban Oasis project exceeding budget by 8.2%</p>
-            </div>
-            <div className="p-4 rounded-lg bg-kpi-warning/10 border border-kpi-warning/20">
-              <h4 className="font-medium text-kpi-warning mb-2">Material Cost Spike</h4>
-              <p className="text-2xl font-bold mb-1">+15%</p>
-              <p className="text-sm text-muted-foreground">Steel and cement prices increased YoY</p>
-            </div>
-            <div className="p-4 rounded-lg bg-kpi-warning/10 border border-kpi-warning/20">
-              <h4 className="font-medium text-kpi-warning mb-2">Labor Cost Variance</h4>
-              <p className="text-2xl font-bold mb-1">₹3.8 Cr</p>
-              <p className="text-sm text-muted-foreground">Overtime costs due to schedule recovery</p>
-            </div>
+            {margin_alerts.map((alert, index) => (
+              <div
+                key={index}
+                className={`p-4 rounded-lg border ${
+                  alert.severity === 'high'
+                    ? 'bg-kpi-negative/10 border-kpi-negative/20'
+                    : alert.severity === 'medium'
+                    ? 'bg-kpi-warning/10 border-kpi-warning/20'
+                    : 'bg-muted/50 border-border'
+                }`}
+              >
+                <h4 className={`font-medium mb-2 ${
+                  alert.severity === 'high' ? 'text-kpi-negative' :
+                  alert.severity === 'medium' ? 'text-kpi-warning' : ''
+                }`}>
+                  {alert.title}
+                </h4>
+                <p className="text-2xl font-bold mb-1">{alert.value}</p>
+                <p className="text-sm text-muted-foreground">{alert.description}</p>
+              </div>
+            ))}
+            {margin_alerts.length === 0 && (
+              <div className="col-span-3 text-center py-4 text-muted-foreground">
+                No margin alerts at this time
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -287,7 +321,7 @@ export default function FinanceCashflow() {
       <DrilldownModal open={receivablesModalOpen} onClose={() => setReceivablesModalOpen(false)} title="Customer Receivables - Detailed Analysis" size="xl">
         <div className="space-y-6">
           <div className="grid grid-cols-4 gap-4">
-            {receivablesAging.map((item) => (
+            {receivables_aging.map((item) => (
               <div key={item.category} className="p-4 rounded-lg bg-muted/30">
                 <p className="text-sm text-muted-foreground mb-1">{item.category}</p>
                 <p className="text-2xl font-bold">{formatCurrency(item.amount)}</p>
@@ -309,16 +343,23 @@ export default function FinanceCashflow() {
                 </tr>
               </thead>
               <tbody>
-                {receivablesDetails.map((item, idx) => (
+                {receivables_details.map((item, idx) => (
                   <tr key={idx}>
                     <td className="font-medium">{item.customer}</td>
                     <td className="text-muted-foreground">{item.project}</td>
                     <td className="font-medium">{formatCurrency(item.amount)}</td>
-                    <td className="text-kpi-negative">{item.daysOverdue} days</td>
+                    <td className="text-kpi-negative">{item.days_overdue} days</td>
                     <td><StatusBadge status={item.priority === 'High' ? 'Delayed' : item.priority === 'Medium' ? 'At Risk' : 'On Track'} size="sm" /></td>
                     <td><button className="text-sm text-primary hover:underline">Follow Up</button></td>
                   </tr>
                 ))}
+                {receivables_details.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="text-center text-muted-foreground py-4">
+                      No overdue receivables
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -329,7 +370,7 @@ export default function FinanceCashflow() {
       <DrilldownModal open={payablesModalOpen} onClose={() => setPayablesModalOpen(false)} title="Vendor Payables - Detailed Analysis" size="xl">
         <div className="space-y-6">
           <div className="grid grid-cols-4 gap-4">
-            {payablesAging.map((item) => (
+            {payables_aging.map((item) => (
               <div key={item.category} className="p-4 rounded-lg bg-muted/30">
                 <p className="text-sm text-muted-foreground mb-1">{item.category}</p>
                 <p className="text-2xl font-bold">{formatCurrency(item.amount)}</p>
@@ -351,16 +392,23 @@ export default function FinanceCashflow() {
                 </tr>
               </thead>
               <tbody>
-                {payablesDetails.map((item, idx) => (
+                {payables_details.map((item, idx) => (
                   <tr key={idx}>
                     <td className="font-medium">{item.vendor}</td>
                     <td className="text-muted-foreground">{item.category}</td>
                     <td className="font-medium">{formatCurrency(item.amount)}</td>
-                    <td>{item.dueDate}</td>
+                    <td>{item.due_date}</td>
                     <td><StatusBadge status={item.status === 'Due Now' ? 'Delayed' : 'Pending'} size="sm" /></td>
                     <td><button className="text-sm text-primary hover:underline">Schedule</button></td>
                   </tr>
                 ))}
+                {payables_details.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="text-center text-muted-foreground py-4">
+                      No pending payables
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

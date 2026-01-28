@@ -1,9 +1,10 @@
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { projects, customers, formatCurrency } from '@/data/mockData';
+import { formatCurrency } from '@/data/mockData';
 import { useState } from 'react';
-import { Package, Building2, DollarSign, Clock, TrendingDown, Filter } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Package, Building2, DollarSign, Clock, TrendingDown, Loader2 } from 'lucide-react';
 import {
   Select,
   SelectContent,
@@ -19,65 +20,57 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Treemap,
   PieChart,
   Pie,
   Cell,
 } from 'recharts';
+import { fetchInventory } from '@/lib/api';
+import type { InventoryResponse } from '@/types/api';
 
 export default function InventoryUnits() {
   const [selectedProject, setSelectedProject] = useState('all');
 
-  // Calculate unsold units per project
-  const inventoryByProject = projects.map(p => {
-    const unsold = p.totalUnits - p.soldUnits - p.bookedUnits - p.blockedUnits;
-    return {
-      name: p.name,
-      shortName: p.name.split(' ')[0],
-      totalUnits: p.totalUnits,
-      sold: p.soldUnits,
-      booked: p.bookedUnits,
-      blocked: p.blockedUnits,
-      unsold,
-      unsoldValue: unsold * 8500000, // avg price per unit
-    };
+  // Fetch inventory data
+  const { data, isLoading, error } = useQuery<InventoryResponse>({
+    queryKey: ['inventory', selectedProject],
+    queryFn: () => fetchInventory(selectedProject !== 'all' ? { project_id: selectedProject } : undefined),
   });
 
-  const totalUnsold = inventoryByProject.reduce((sum, p) => sum + p.unsold, 0);
-  const totalUnsoldValue = inventoryByProject.reduce((sum, p) => sum + p.unsoldValue, 0);
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="Inventory & Unsold Units">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading inventory data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Unit type distribution
-  const unitTypeData = [
-    { type: '1BHK', count: 85, avgPrice: 4500000, color: 'hsl(var(--chart-1))' },
-    { type: '2BHK', count: 120, avgPrice: 7500000, color: 'hsl(var(--chart-2))' },
-    { type: '3BHK', count: 72, avgPrice: 11000000, color: 'hsl(var(--chart-3))' },
-    { type: '4BHK', count: 28, avgPrice: 16000000, color: 'hsl(var(--chart-4))' },
-  ];
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Inventory & Unsold Units">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load inventory data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Unknown error'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Floor-wise inventory (sample data)
-  const floorData = Array.from({ length: 25 }, (_, i) => ({
-    floor: i + 1,
-    available: Math.floor(Math.random() * 6) + 1,
-    sold: Math.floor(Math.random() * 10) + 5,
-  }));
-
-  // Price band analysis
-  const priceBands = [
-    { range: '40-60L', units: 45, demand: 'High' },
-    { range: '60-80L', units: 78, demand: 'High' },
-    { range: '80L-1Cr', units: 92, demand: 'Medium' },
-    { range: '1-1.2Cr', units: 56, demand: 'Medium' },
-    { range: '1.2-1.5Cr', units: 28, demand: 'Low' },
-    { range: '1.5Cr+', units: 12, demand: 'Low' },
-  ];
-
-  // Inventory aging
-  const agingData = [
-    { category: '0-30 days', units: 45 },
-    { category: '31-60 days', units: 68 },
-    { category: '61-90 days', units: 52 },
-    { category: '90+ days', units: 140 },
-  ];
+  const {
+    kpis,
+    projects_inventory,
+    unit_type_distribution,
+    price_bands,
+    inventory_aging,
+    units_over_90_days,
+    projects_list,
+  } = data!;
 
   return (
     <DashboardLayout currentPage="Inventory & Unsold Units">
@@ -86,33 +79,33 @@ export default function InventoryUnits() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Total Unsold Units"
-            value={totalUnsold.toString()}
+            value={kpis.total_unsold.toString()}
             icon={Package}
-            trend={-8.5}
-            trendLabel="vs LM"
+            trend={kpis.trends.total_unsold.value}
+            trendLabel={kpis.trends.total_unsold.label}
           />
           <KPICard
             title="Unsold Value"
-            value={formatCurrency(totalUnsoldValue)}
+            value={formatCurrency(kpis.total_unsold_value)}
             icon={DollarSign}
             subtitle="Revenue locked"
           />
           <KPICard
             title="Avg Days on Market"
-            value="78"
+            value={kpis.avg_days_on_market.toString()}
             icon={Clock}
-            trend={-5.2}
-            trendLabel="improving"
+            trend={kpis.trends.avg_days_on_market.value}
+            trendLabel={kpis.trends.avg_days_on_market.label}
           />
           <KPICard
             title="Blocked Units"
-            value={projects.reduce((sum, p) => sum + p.blockedUnits, 0).toString()}
+            value={kpis.blocked_units.toString()}
             icon={Building2}
             subtitle="Under negotiation"
           />
           <KPICard
             title="Price Sensitivity"
-            value="Medium"
+            value={kpis.price_sensitivity}
             icon={TrendingDown}
             subtitle="Based on enquiries"
           />
@@ -132,16 +125,16 @@ export default function InventoryUnits() {
                 </SelectTrigger>
                 <SelectContent className="bg-popover">
                   <SelectItem value="all">All Projects</SelectItem>
-                  {projects.map(p => (
-                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  {projects_list.map(p => (
+                    <SelectItem key={p.id} value={p.id.toString()}>{p.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={inventoryByProject}>
+              <BarChart data={projects_inventory}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="shortName" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
+                <XAxis dataKey="short_name" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <Tooltip
                   contentStyle={{
@@ -169,7 +162,7 @@ export default function InventoryUnits() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={unitTypeData}
+                      data={unit_type_distribution}
                       cx="50%"
                       cy="50%"
                       innerRadius={35}
@@ -177,7 +170,7 @@ export default function InventoryUnits() {
                       paddingAngle={2}
                       dataKey="count"
                     >
-                      {unitTypeData.map((entry, index) => (
+                      {unit_type_distribution.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -185,7 +178,7 @@ export default function InventoryUnits() {
                 </ResponsiveContainer>
               </div>
               <div className="flex-1 space-y-2">
-                {unitTypeData.map((item) => (
+                {unit_type_distribution.map((item) => (
                   <div key={item.type} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
@@ -218,18 +211,18 @@ export default function InventoryUnits() {
                   </tr>
                 </thead>
                 <tbody>
-                  {priceBands.map((band) => (
+                  {price_bands.map((band) => (
                     <tr key={band.range}>
                       <td className="font-medium">{band.range}</td>
                       <td>{band.units}</td>
                       <td>
-                        <StatusBadge 
-                          status={band.demand === 'High' ? 'On Track' : band.demand === 'Medium' ? 'At Risk' : 'Delayed'} 
-                          size="sm" 
+                        <StatusBadge
+                          status={band.demand === 'High' ? 'On Track' : band.demand === 'Medium' ? 'At Risk' : 'Delayed'}
+                          size="sm"
                         />
                       </td>
                       <td className="text-muted-foreground text-sm">
-                        {band.demand === 'Low' ? 'Consider price revision' : 'Maintain pricing'}
+                        {band.action}
                       </td>
                     </tr>
                   ))}
@@ -245,7 +238,7 @@ export default function InventoryUnits() {
               Inventory Aging
             </h3>
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={agingData}>
+              <BarChart data={inventory_aging}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="category" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -256,17 +249,19 @@ export default function InventoryUnits() {
                     borderRadius: '8px',
                   }}
                 />
-                <Bar 
-                  dataKey="units" 
-                  fill="hsl(var(--chart-1))" 
+                <Bar
+                  dataKey="units"
+                  fill="hsl(var(--chart-1))"
                   radius={[4, 4, 0, 0]}
                   name="Units"
                 />
               </BarChart>
             </ResponsiveContainer>
-            <p className="text-sm text-muted-foreground mt-2">
-              ⚠️ 140 units aging beyond 90 days - consider promotional campaigns
-            </p>
+            {units_over_90_days > 0 && (
+              <p className="text-sm text-muted-foreground mt-2">
+                {units_over_90_days} units aging beyond 90 days - consider promotional campaigns
+              </p>
+            )}
           </div>
         </div>
 
@@ -292,28 +287,27 @@ export default function InventoryUnits() {
                 </tr>
               </thead>
               <tbody>
-                {inventoryByProject.map((inv) => {
-                  const project = projects.find(p => p.name === inv.name);
-                  return (
-                    <tr key={inv.name}>
-                      <td className="font-medium">{inv.name}</td>
-                      <td className="text-muted-foreground">{project?.location}</td>
-                      <td>{inv.totalUnits}</td>
-                      <td className="text-kpi-positive">{inv.sold}</td>
-                      <td className="text-kpi-warning">{inv.booked}</td>
-                      <td>{inv.blocked}</td>
-                      <td className="font-medium">{inv.unsold}</td>
-                      <td className="font-medium">{formatCurrency(inv.unsoldValue)}</td>
-                      <td>{formatCurrency(inv.unsoldValue / inv.unsold)}</td>
-                    </tr>
-                  );
-                })}
-                <tr className="bg-muted/50 font-semibold">
-                  <td colSpan={6}>Total</td>
-                  <td>{totalUnsold}</td>
-                  <td>{formatCurrency(totalUnsoldValue)}</td>
-                  <td>-</td>
-                </tr>
+                {projects_inventory.map((inv) => (
+                  <tr key={inv.project_id}>
+                    <td className="font-medium">{inv.name}</td>
+                    <td className="text-muted-foreground">{inv.location}</td>
+                    <td>{inv.total_units}</td>
+                    <td className="text-kpi-positive">{inv.sold}</td>
+                    <td className="text-kpi-warning">{inv.booked}</td>
+                    <td>{inv.blocked}</td>
+                    <td className="font-medium">{inv.unsold}</td>
+                    <td className="font-medium">{formatCurrency(inv.unsold_value)}</td>
+                    <td>{inv.unsold > 0 ? formatCurrency(inv.avg_price_per_unit) : '-'}</td>
+                  </tr>
+                ))}
+                {projects_inventory.length > 1 && (
+                  <tr className="bg-muted/50 font-semibold">
+                    <td colSpan={6}>Total</td>
+                    <td>{kpis.total_unsold}</td>
+                    <td>{formatCurrency(kpis.total_unsold_value)}</td>
+                    <td>-</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

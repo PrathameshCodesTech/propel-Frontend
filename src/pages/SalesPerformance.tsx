@@ -1,8 +1,11 @@
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { salesData, projects, employees, formatCurrency, customers } from '@/data/mockData';
-import { TrendingUp, Users, Target, Award, IndianRupee, Calendar } from 'lucide-react';
+import { formatCurrency } from '@/data/mockData';
+import { fetchSalesPerformance } from '@/lib/api';
+import type { SalesPerformanceResponse } from '@/types/api';
+import { TrendingUp, Users, Target, Award, IndianRupee, Loader2, AlertCircle } from 'lucide-react';
 import {
   AreaChart,
   Area,
@@ -20,65 +23,113 @@ import {
 } from 'recharts';
 
 export default function SalesPerformance() {
-  // Aggregate sales by date
-  const dailySales = salesData.reduce((acc, sale) => {
-    const existing = acc.find(s => s.date === sale.date);
-    if (existing) {
-      existing.bookings += sale.bookings;
-      existing.revenue += sale.revenue;
-      existing.walkins += sale.walkins;
-    } else {
-      acc.push({ ...sale });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<SalesPerformanceResponse | null>(null);
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await fetchSalesPerformance();
+      setData(response);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load sales performance data');
+      console.error('Error fetching sales performance:', err);
+    } finally {
+      setLoading(false);
     }
-    return acc;
-  }, [] as typeof salesData).slice(-30);
+  };
 
-  // Monthly aggregation
-  const monthlySales = [
-    { month: 'Jan', bookings: 85, revenue: 156 },
-    { month: 'Feb', bookings: 92, revenue: 172 },
-    { month: 'Mar', bookings: 108, revenue: 198 },
-    { month: 'Apr', bookings: 88, revenue: 162 },
-    { month: 'May', bookings: 115, revenue: 215 },
-    { month: 'Jun', bookings: 125, revenue: 235 },
-    { month: 'Jul', bookings: 98, revenue: 182 },
-    { month: 'Aug', bookings: 112, revenue: 208 },
-    { month: 'Sep', bookings: 128, revenue: 242 },
-    { month: 'Oct', bookings: 135, revenue: 258 },
-    { month: 'Nov', bookings: 142, revenue: 275 },
-    { month: 'Dec', bookings: 155, revenue: 298 },
-  ];
+  // Format month label (e.g., "2024-01" -> "Jan")
+  const formatMonthLabel = (monthStr: string): string => {
+    const [year, month] = monthStr.split('-');
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return monthNames[parseInt(month) - 1] || monthStr;
+  };
 
-  // Channel-wise sales
-  const channelData = [
-    { name: 'Digital', value: 35, color: 'hsl(var(--chart-1))' },
-    { name: 'Broker', value: 45, color: 'hsl(var(--chart-2))' },
-    { name: 'Direct', value: 20, color: 'hsl(var(--chart-3))' },
-  ];
+  // Transform monthly trend data
+  const monthlySales = data?.monthly_trend.map(item => ({
+    month: formatMonthLabel(item.month),
+    bookings: item.bookings,
+    revenue: item.revenue / 10000000, // Convert to crores
+  })) || [];
 
-  // Sales team performance
-  const salesTeam = employees
-    .filter(e => e.department === 'Sales')
-    .map(e => ({
-      name: e.name.split(' ')[0],
-      fullName: e.name,
-      target: e.target / 10000000,
-      achieved: e.achieved / 10000000,
-      achievement: ((e.achieved / e.target) * 100).toFixed(0),
-    }));
+  // Transform channel distribution data
+  const channelData = data?.channel_distribution.map((item, index) => ({
+    name: item.channel,
+    value: item.count,
+    color: ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))'][index % 3],
+  })) || [];
 
-  // Project-wise sales
-  const projectSales = projects.map(p => ({
-    name: p.name.split(' ')[0],
-    sold: p.soldUnits,
-    booked: p.bookedUnits,
-    revenue: p.revenueBooked / 10000000,
+  // Calculate total for channel percentage
+  const channelTotal = channelData.reduce((sum, item) => sum + item.value, 0);
+  const channelDataWithPercentage = channelData.map(item => ({
+    ...item,
+    percentage: channelTotal > 0 ? Math.round((item.value / channelTotal) * 100) : 0,
   }));
 
-  // Calculate totals
-  const totalBookings = customers.filter(c => c.bookingStatus === 'Booked' || c.bookingStatus === 'Possession').length;
-  const totalRevenue = customers.reduce((sum, c) => sum + c.bookingValue, 0);
-  const avgTicketSize = totalRevenue / totalBookings;
+  // Transform sales team performance
+  const salesTeam = data?.sales_team_performance.map(emp => ({
+    name: emp.name.split(' ')[0],
+    fullName: emp.name,
+    target: emp.target / 10000000, // Convert to crores
+    achieved: emp.achieved / 10000000,
+    achievement: emp.achievement_percentage.toFixed(0),
+  })) || [];
+
+  // Transform project-wise sales
+  const projectSales = data?.project_wise_sales.map(p => ({
+    name: p.name.split(' ')[0],
+    sold: p.units_sold,
+    booked: p.units_booked,
+    revenue: p.revenue / 10000000, // Convert to crores
+  })) || [];
+
+  // KPIs
+  const kpis = data?.kpis;
+  const totalBookings = kpis?.total_bookings_ytd || 0;
+  const totalRevenue = kpis?.revenue_ytd || 0;
+  const avgTicketSize = kpis?.avg_ticket_size || 0;
+  const conversionRate = kpis?.conversion_rate || 0;
+  const topPerformer = kpis?.top_performer;
+
+  if (loading) {
+    return (
+      <DashboardLayout currentPage="Sales Performance">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-primary" />
+            <p className="text-muted-foreground">Loading sales performance data...</p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (error) {
+    return (
+      <DashboardLayout currentPage="Sales Performance">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <AlertCircle className="w-8 h-8 mx-auto mb-4 text-destructive" />
+            <h3 className="text-lg font-semibold mb-2">Failed to Load Data</h3>
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <button
+              onClick={loadData}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout currentPage="Sales Performance">
@@ -89,34 +140,30 @@ export default function SalesPerformance() {
             title="Total Bookings (YTD)"
             value={totalBookings.toString()}
             icon={Target}
-            trend={15.2}
+            trend={kpis?.bookings_trend || undefined}
             trendLabel="vs LY"
           />
           <KPICard
             title="Revenue Booked (YTD)"
             value={formatCurrency(totalRevenue)}
             icon={IndianRupee}
-            trend={18.5}
+            trend={kpis?.revenue_trend || undefined}
             trendLabel="vs LY"
           />
           <KPICard
             title="Avg Ticket Size"
             value={formatCurrency(avgTicketSize)}
             icon={TrendingUp}
-            trend={5.2}
-            trendLabel="vs LY"
           />
           <KPICard
             title="Conversion Rate"
-            value="24.5%"
+            value={`${conversionRate.toFixed(1)}%`}
             icon={Users}
-            trend={2.8}
-            trendLabel="vs LM"
           />
           <KPICard
             title="Top Performer"
-            value="Arjun V."
-            subtitle="₹9.2 Cr achieved"
+            value={topPerformer?.name || "N/A"}
+            subtitle={topPerformer ? `₹${(topPerformer.revenue / 10000000).toFixed(1)} Cr achieved` : undefined}
             icon={Award}
           />
         </div>
@@ -185,13 +232,13 @@ export default function SalesPerformance() {
                 </ResponsiveContainer>
               </div>
               <div className="flex-1 space-y-3">
-                {channelData.map((item) => (
+                {channelDataWithPercentage.map((item) => (
                   <div key={item.name} className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <div className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color }} />
                       <span className="text-sm">{item.name}</span>
                     </div>
-                    <span className="font-semibold">{item.value}%</span>
+                    <span className="font-semibold">{item.percentage}%</span>
                   </div>
                 ))}
               </div>
@@ -272,14 +319,13 @@ export default function SalesPerformance() {
                 </tr>
               </thead>
               <tbody>
-                {employees.filter(e => e.department === 'Sales').map((emp) => {
-                  const achievement = (emp.achieved / emp.target) * 100;
-                  const project = projects.find(p => p.id === emp.projectAssigned);
+                {data?.sales_team_performance.map((emp) => {
+                  const achievement = emp.achievement_percentage;
                   return (
-                    <tr key={emp.id}>
+                    <tr key={emp.employee_id}>
                       <td className="font-medium">{emp.name}</td>
                       <td className="text-muted-foreground">{emp.role}</td>
-                      <td>{project?.name || 'All Projects'}</td>
+                      <td>All Projects</td>
                       <td>{(emp.target / 10000000).toFixed(1)}</td>
                       <td className={achievement >= 100 ? 'text-kpi-positive font-medium' : ''}>
                         {(emp.achieved / 10000000).toFixed(1)}

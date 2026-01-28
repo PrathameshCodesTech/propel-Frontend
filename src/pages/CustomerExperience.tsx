@@ -1,8 +1,10 @@
+import { useQuery } from '@tanstack/react-query';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { KPICard } from '@/components/dashboard/KPICard';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { complaints, projects, customers } from '@/data/mockData';
-import { Heart, MessageSquare, AlertTriangle, CheckCircle2, Clock, Users, Star } from 'lucide-react';
+import { fetchCustomerExperience } from '@/lib/api';
+import type { CustomerExperienceResponse } from '@/types/api';
+import { Heart, MessageSquare, AlertTriangle, CheckCircle2, Users, Star, Loader2 } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -19,67 +21,46 @@ import {
 } from 'recharts';
 
 export default function CustomerExperience() {
-  // Complaint statistics
-  const openComplaints = complaints.filter(c => c.status === 'Open').length;
-  const inProgressComplaints = complaints.filter(c => c.status === 'In Progress').length;
-  const resolvedComplaints = complaints.filter(c => c.status === 'Resolved').length;
-  const escalatedComplaints = complaints.filter(c => c.status === 'Escalated').length;
+  // Fetch customer experience data
+  const { data, isLoading, error } = useQuery<CustomerExperienceResponse>({
+    queryKey: ['customerExperience'],
+    queryFn: fetchCustomerExperience,
+  });
 
-  // Satisfaction by project
-  const projectSatisfaction = projects.map(p => ({
-    name: p.name.split(' ')[0],
-    score: p.satisfactionScore,
-    customers: customers.filter(c => c.projectId === p.id).length,
-  }));
+  if (isLoading) {
+    return (
+      <DashboardLayout currentPage="Customer Experience">
+        <div className="flex items-center justify-center h-96">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <span className="ml-2 text-muted-foreground">Loading customer experience data...</span>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Complaint categories
-  const complaintCategories = complaints.reduce((acc, c) => {
-    const existing = acc.find(a => a.category === c.category);
-    if (existing) {
-      existing.count++;
-    } else {
-      acc.push({ category: c.category, count: 1 });
-    }
-    return acc;
-  }, [] as { category: string; count: number }[]).sort((a, b) => b.count - a.count);
+  if (error || !data) {
+    return (
+      <DashboardLayout currentPage="Customer Experience">
+        <div className="flex items-center justify-center h-96">
+          <div className="text-center">
+            <p className="text-destructive font-medium">Failed to load customer experience data</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {error instanceof Error ? error.message : 'Please restart the backend server'}
+            </p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
-  // Status distribution
-  const statusData = [
-    { name: 'Open', value: openComplaints, color: 'hsl(var(--chart-4))' },
-    { name: 'In Progress', value: inProgressComplaints, color: 'hsl(var(--kpi-warning))' },
-    { name: 'Resolved', value: resolvedComplaints, color: 'hsl(var(--kpi-positive))' },
-    { name: 'Escalated', value: escalatedComplaints, color: 'hsl(var(--kpi-negative))' },
-  ];
-
-  // Monthly satisfaction trend
-  const satisfactionTrend = [
-    { month: 'Jan', score: 4.1 },
-    { month: 'Feb', score: 4.0 },
-    { month: 'Mar', score: 4.2 },
-    { month: 'Apr', score: 4.1 },
-    { month: 'May', score: 4.3 },
-    { month: 'Jun', score: 4.2 },
-    { month: 'Jul', score: 4.4 },
-    { month: 'Aug', score: 4.3 },
-    { month: 'Sep', score: 4.2 },
-    { month: 'Oct', score: 4.4 },
-    { month: 'Nov', score: 4.3 },
-    { month: 'Dec', score: 4.5 },
-  ];
-
-  // At-risk customers
-  const atRiskCustomers = customers
-    .filter(c => c.satisfactionScore < 3.5 && c.bookingStatus !== 'Cancelled')
-    .slice(0, 10);
-
-  // Referral data
-  const referralContribution = [
-    { source: 'Customer Referrals', bookings: 48, revenue: 420000000 },
-    { source: 'Broker Referrals', bookings: 95, revenue: 850000000 },
-    { source: 'Direct', bookings: 185, revenue: 1620000000 },
-  ];
-
-  const avgSatisfaction = projects.reduce((sum, p) => sum + p.satisfactionScore, 0) / projects.length;
+  const {
+    kpis,
+    project_satisfaction,
+    complaint_status,
+    satisfaction_trend,
+    complaint_categories,
+    at_risk_customers,
+  } = data;
 
   return (
     <DashboardLayout currentPage="Customer Experience">
@@ -88,38 +69,38 @@ export default function CustomerExperience() {
         <div className="grid grid-cols-5 gap-4">
           <KPICard
             title="Avg Satisfaction"
-            value={avgSatisfaction.toFixed(1)}
+            value={kpis.avg_satisfaction.toFixed(1)}
             subtitle="Out of 5.0"
             icon={Star}
-            trend={3.2}
+            trend={kpis.avg_satisfaction_trend ?? undefined}
             trendLabel="vs LQ"
           />
           <KPICard
             title="Open Complaints"
-            value={openComplaints.toString()}
+            value={kpis.open_complaints.toString()}
             icon={MessageSquare}
-            trend={-12.5}
+            trend={kpis.open_complaints_trend ?? undefined}
             trendLabel="vs LM"
           />
           <KPICard
             title="Escalated"
-            value={escalatedComplaints.toString()}
+            value={kpis.escalated_complaints.toString()}
             icon={AlertTriangle}
             subtitle="Requires attention"
           />
           <KPICard
             title="Resolution Rate"
-            value={`${((resolvedComplaints / complaints.length) * 100).toFixed(0)}%`}
+            value={`${kpis.resolution_rate.toFixed(0)}%`}
             icon={CheckCircle2}
-            trend={5.8}
+            trend={kpis.resolution_rate_trend ?? undefined}
             trendLabel="vs LM"
           />
           <KPICard
             title="Referral Bookings"
-            value="48"
+            value={kpis.referral_bookings.toString()}
             icon={Users}
-            subtitle="12% of total"
-            trend={18.5}
+            subtitle={`${kpis.referral_percent.toFixed(0)}% of total`}
+            trend={kpis.referral_trend ?? undefined}
           />
         </div>
 
@@ -132,7 +113,7 @@ export default function CustomerExperience() {
               Satisfaction Score by Project
             </h3>
             <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={projectSatisfaction}>
+              <BarChart data={project_satisfaction}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis domain={[0, 5]} tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -146,6 +127,11 @@ export default function CustomerExperience() {
                 <Bar dataKey="score" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} name="Score" />
               </BarChart>
             </ResponsiveContainer>
+            {project_satisfaction.length === 0 && (
+              <div className="text-center py-8 text-muted-foreground">
+                No project satisfaction data available
+              </div>
+            )}
           </div>
 
           {/* Complaint Status */}
@@ -159,7 +145,7 @@ export default function CustomerExperience() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={statusData}
+                      data={complaint_status}
                       cx="50%"
                       cy="50%"
                       innerRadius={35}
@@ -167,7 +153,7 @@ export default function CustomerExperience() {
                       paddingAngle={2}
                       dataKey="value"
                     >
-                      {statusData.map((entry, index) => (
+                      {complaint_status.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -175,7 +161,7 @@ export default function CustomerExperience() {
                 </ResponsiveContainer>
               </div>
               <div className="flex-1 space-y-2">
-                {statusData.map((item) => (
+                {complaint_status.map((item) => (
                   <div key={item.name} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
@@ -198,7 +184,7 @@ export default function CustomerExperience() {
               Satisfaction Trend
             </h3>
             <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={satisfactionTrend}>
+              <LineChart data={satisfaction_trend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="month" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis domain={[3.5, 5]} tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
@@ -221,7 +207,7 @@ export default function CustomerExperience() {
               Complaints by Category
             </h3>
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={complaintCategories.slice(0, 6)} layout="vertical">
+              <BarChart data={complaint_categories} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis type="number" tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }} />
                 <YAxis dataKey="category" type="category" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} width={120} />
@@ -259,30 +245,34 @@ export default function CustomerExperience() {
                 </tr>
               </thead>
               <tbody>
-                {atRiskCustomers.map((customer) => {
-                  const project = projects.find(p => p.id === customer.projectId);
-                  return (
-                    <tr key={customer.id}>
-                      <td className="font-mono text-sm">{customer.id}</td>
-                      <td className="font-medium">{customer.name}</td>
-                      <td className="text-muted-foreground">{project?.name}</td>
-                      <td>{customer.unitNumber}</td>
-                      <td>
-                        <span className="text-kpi-negative font-bold">{customer.satisfactionScore.toFixed(1)} ★</span>
-                      </td>
-                      <td><StatusBadge status={customer.bookingStatus} size="sm" /></td>
-                      <td>
-                        <StatusBadge 
-                          status={customer.satisfactionScore < 3 ? 'Critical' : 'High'} 
-                          size="sm" 
-                        />
-                      </td>
-                      <td>
-                        <button className="text-sm text-primary hover:underline">Follow Up</button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {at_risk_customers.map((customer) => (
+                  <tr key={customer.id}>
+                    <td className="font-mono text-sm">{customer.id}</td>
+                    <td className="font-medium">{customer.name}</td>
+                    <td className="text-muted-foreground">{customer.project}</td>
+                    <td>{customer.unit}</td>
+                    <td>
+                      <span className="text-kpi-negative font-bold">{customer.satisfaction_score.toFixed(1)} ★</span>
+                    </td>
+                    <td><StatusBadge status={customer.status === 'booked' ? 'Booked' : customer.status === 'possession' ? 'Possession' : customer.status} size="sm" /></td>
+                    <td>
+                      <StatusBadge
+                        status={customer.risk_level === 'Critical' ? 'Delayed' : 'At Risk'}
+                        size="sm"
+                      />
+                    </td>
+                    <td>
+                      <button className="text-sm text-primary hover:underline">Follow Up</button>
+                    </td>
+                  </tr>
+                ))}
+                {at_risk_customers.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="text-center py-8 text-muted-foreground">
+                      No at-risk customers found
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
