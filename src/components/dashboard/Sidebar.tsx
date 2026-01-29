@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, GitCompare, HardHat, Users, TrendingUp, Package, Wallet, Megaphone, Heart, UserCog, Scale, PresentationIcon, ChevronLeft, ChevronRight, Building2, Upload } from 'lucide-react';
+import { LayoutDashboard, GitCompare, HardHat, Users, TrendingUp, Package, Wallet, Megaphone, Heart, UserCog, Scale, PresentationIcon, ChevronLeft, ChevronRight, Building2, Upload, Bot } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 const navItems = [{
@@ -52,6 +52,10 @@ const navItems = [{
   label: 'Board & Investor',
   path: '/investor'
 }, {
+  icon: Bot,
+  label: 'AI Chat',
+  path: '/ai-chat'
+}, {
   icon: Upload,
   label: 'Admin - Upload Excel',
   path: '/admin/upload'
@@ -67,8 +71,8 @@ export function Sidebar() {
             <Building2 className="w-5 h-5 text-sidebar-primary-foreground" />
           </div>
           {!collapsed && <div className="flex flex-col">
-              <span className="font-semibold text-sidebar-foreground text-sm">MICL</span>
-              <span className="text-xs text-sidebar-foreground/60">CEO Dashboard</span>
+              <span className="font-semibold text-sidebar-foreground text-sm">MICL Realty</span>
+              <span className="text-xs text-sidebar-foreground/60">Insights Dashboard</span>
             </div>}
         </div>
       </div>

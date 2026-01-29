@@ -18,6 +18,7 @@ import PeoplePerformance from "./pages/PeoplePerformance";
 import LegalCompliance from "./pages/LegalCompliance";
 import InvestorDashboard from "./pages/InvestorDashboard";
 import AdminUpload from "./pages/AdminUpload";
+import AIChat from "./pages/AIChat";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 
@@ -56,6 +57,7 @@ const AppRoutes = () => {
       <Route path="/people" element={<RequireAuth><PeoplePerformance /></RequireAuth>} />
       <Route path="/legal" element={<RequireAuth><LegalCompliance /></RequireAuth>} />
       <Route path="/investor" element={<RequireAuth><InvestorDashboard /></RequireAuth>} />
+      <Route path="/ai-chat" element={<RequireAuth><AIChat /></RequireAuth>} />
       <Route path="/admin/upload" element={<RequireAuth><AdminUpload /></RequireAuth>} />
       <Route path="*" element={<NotFound />} />
     </Routes>

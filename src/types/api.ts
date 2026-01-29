@@ -820,3 +820,33 @@ export interface LegalComplianceResponse {
   rera_status: RERAStatusData[];
   non_compliant_items: NonCompliantItemData[];
 }
+
+// AI Chat Types
+export interface AIChatPlan {
+  dataset: string;
+  metrics: string[];
+  dimensions: string[];
+  filters: Record<string, any>;
+  chart_type: 'bar' | 'line' | 'pie' | 'table' | 'answer';
+  limit: number;
+}
+
+export interface AIChatChart {
+  type: 'bar' | 'line' | 'pie';
+  x: string;
+  y: string;
+  data: Array<Record<string, any>>;
+}
+
+export interface AIChatTable {
+  columns: string[];
+  rows: any[][];
+}
+
+export interface AIChatResponse {
+  prompt: string;
+  plan: AIChatPlan | null;
+  answer: string;
+  chart: AIChatChart | null;
+  table: AIChatTable | null;
+}

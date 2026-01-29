@@ -12,6 +12,7 @@ import type {
   CustomerExperienceResponse,
   PeoplePerformanceResponse,
   LegalComplianceResponse,
+  AIChatResponse,
 } from '@/types/api';
 
 // API Configuration
@@ -550,6 +551,42 @@ class ApiClient {
 
     return response.json();
   }
+
+  /**
+   * Ask AI a natural language question
+   */
+  async askAI(prompt: string): Promise<AIChatResponse> {
+    const queryString = this.buildQueryString();
+    const response = await fetch(
+      `${this.baseUrl}/api/analytics/ask/?${queryString}`,
+      withAuthHeaders({
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ prompt }),
+      })
+    );
+
+    if (!response.ok) {
+      let errorMessage = `HTTP error! status: ${response.status}`;
+      try {
+        const errorData = await response.json();
+        errorMessage = errorData.detail || errorData.error || errorMessage;
+        console.error('Backend error:', errorData);
+      } catch {
+        try {
+          const text = await response.text();
+          if (text) errorMessage = text.substring(0, 200);
+        } catch {
+          // Ignore
+        }
+      }
+      throw new Error(errorMessage);
+    }
+
+    return response.json();
+  }
 }
 
 // Export singleton instance
@@ -597,3 +634,5 @@ export const fetchCustomerExperience = () => apiClient.fetchCustomerExperience()
 export const fetchPeoplePerformance = () => apiClient.fetchPeoplePerformance();
 
 export const fetchLegalCompliance = () => apiClient.fetchLegalCompliance();
+
+export const askAI = (prompt: string) => apiClient.askAI(prompt);

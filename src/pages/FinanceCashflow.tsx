@@ -72,30 +72,30 @@ export default function FinanceCashflow() {
     margin_alerts,
   } = data!;
 
-  // Transform monthly cashflow for chart
+  // Transform monthly cashflow for chart (API sends inflow/outflow/net in Cr)
   const cashflowData = monthly_cashflow.map(d => ({
     month: d.month.split(' ')[0],
-    inflow: d.inflow / 10000000,
-    outflow: d.outflow / 10000000,
-    net: d.net / 10000000,
+    inflow: d.inflow,
+    outflow: d.outflow,
+    net: d.net,
   }));
 
-  // Transform project P&L for display
+  // Transform project P&L for display (API sends revenue/cost in Cr)
   const projectPnLDisplay = project_pnl.map(p => ({
     name: p.name,
     fullName: p.full_name,
-    revenue: p.revenue / 10000000,
-    cost: p.cost / 10000000,
+    revenue: p.revenue,
+    cost: p.cost,
     margin: p.margin.toFixed(1),
     status: p.status,
   }));
 
-  // Transform budget vs actual for chart
+  // Transform budget vs actual for chart (API sends budget/actual in Cr)
   const budgetVsActualDisplay = budget_vs_actual.map(p => ({
     name: p.name,
     fullName: p.full_name,
-    budget: p.budget / 10000000,
-    actual: p.actual / 10000000,
+    budget: p.budget,
+    actual: p.actual,
     variance: p.variance.toFixed(1),
   }));
 
